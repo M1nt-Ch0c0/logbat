@@ -49,6 +49,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "logbat-fuse"
+version = "0.1.0"
+dependencies = [
+ "logbat-backend",
+ "logbat-filter",
+ "logbat-parse",
+ "logbat-scan",
+ "logbat-types",
+]
+
+[[package]]
 name = "logbat-index"
 version = "0.1.0"
 dependencies = [

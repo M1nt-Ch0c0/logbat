@@ -1,0 +1,14 @@
+[package]
+name = "logbat-fuse"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "映射窗口上的过滤竞速。方案自己实现 FusedStore，不要改这个 crate。"
+publish = false
+
+[dependencies]
+logbat-types = { path = "../logbat-types" }
+logbat-scan = { path = "../logbat-scan" }
+logbat-parse = { path = "../logbat-parse" }
+logbat-backend = { path = "../logbat-backend" }
+logbat-filter = { path = "../logbat-filter" }

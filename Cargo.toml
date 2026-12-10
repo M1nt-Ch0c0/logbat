@@ -11,6 +11,7 @@ members = [
     "crates/logbat-backend",
     "crates/logbat-regex",
     "crates/logbat-follow",
+    "crates/logbat-fuse",
 ]
 
 # 最终数字用 release。debug 信息只留行号，避免把完整调试信息算进运行时。
