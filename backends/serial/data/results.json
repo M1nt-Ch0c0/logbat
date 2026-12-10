@@ -1,0 +1,17 @@
+{
+  "name": "serial",
+  "cpu": "Intel(R) Core(TM) i5-14500",
+  "target": "x86_64-unknown-linux-gnu",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "bytes": 67108822,
+  "raw_lines": 928915,
+  "kept_after_first": 136087,
+  "index_bytes": 6516185,
+  "threads": 1,
+  "build_ns": 64358730,
+  "filter_ns": 137531362,
+  "window_ns": 6913,
+  "lookup_ns": 4665674,
+  "append_ns": 56877367,
+  "score_ns": 258774372
+}
