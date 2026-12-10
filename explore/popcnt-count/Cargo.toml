@@ -1,0 +1,25 @@
+[package]
+name = "logbat-popcnt-count"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "位图基数：count_ones、POPCNT intrinsic 与手写 popcnt 的对照"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# 父目录是 logbat workspace。这里自成一个 workspace，避免改根 Cargo.toml。
+[workspace]
+resolver = "2"
+
+[dependencies]
+logbat-types = { path = "../../crates/logbat-types" }
+
+# 与根契约一致，且不打开 +popcnt / AVX-512。count_ones 必须留在默认可移植降级上。
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
