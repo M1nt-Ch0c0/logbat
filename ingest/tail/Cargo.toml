@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "ingest-tail"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+logbat-ingest = { path = "../../crates/logbat-ingest" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+logbat-types = { path = "../../crates/logbat-types" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
