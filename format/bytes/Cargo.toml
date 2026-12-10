@@ -1,0 +1,21 @@
+[package]
+name = "format-bytes"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "格式竞速：空白和冒号走字节扫描，认不出的正则才回退。"
+publish = false
+
+# 空工作区，避免被仓库根工作区吸收。根 Cargo.toml 不许改。
+[workspace]
+
+[dependencies]
+logbat-format = { path = "../../crates/logbat-format" }
+regex = "1"
+
+# 与仓库根的 release 配置相同。本包是独立工作区，不会继承根 profile。
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
