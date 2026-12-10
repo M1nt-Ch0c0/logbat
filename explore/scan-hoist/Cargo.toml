@@ -1,0 +1,27 @@
+[package]
+name = "logbat-scan-hoist"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "探索：AVX2 热循环把 LF 的 vpbroadcastb 提到循环外。不作为默认。"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# 独立工作区：本包不加入仓库根的 members，根 Cargo.toml 不许改。
+[workspace]
+resolver = "2"
+
+[dependencies]
+logbat-types = { path = "../../crates/logbat-types" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+
+# 与仓库根的 release 配置相同。本包是独立工作区，不会继承根 profile。
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[[bin]]
+name = "scan-hoist-bench"
+path = "src/bin/bench.rs"
