@@ -10,7 +10,7 @@ release 配置：`opt-level=3`、`lto=thin`、`codegen-units=1`、`debug=line-ta
 | --- | --- | --- |
 | 系统 | WSL2，`x86_64-unknown-linux-gnu` | Windows 11，`x86_64-pc-windows-msvc` |
 | rustc | 1.100.1 | 1.96.0 |
-| 算子基准 | 各 crate 的 `data/results.json`，`taskset -c 0` | 同目录的 `results-windows.json`。一次只跑一个基准，不钉核。五个算子的文件随重跑落地 |
+| 算子基准 | 各 crate 的 `data/results.json`，`taskset -c 0` | 同目录的 `results-windows.json`。一次只跑一个基准，不钉核。切行和解析已落地，其余随重跑补上 |
 | 融合路径 | `crates/logbat/data/results.json` | `crates/logbat/data/results-windows.json` |
 
 各算子的完整表和落选理由在对应 crate 的 `DECISION.md`。这里只留采用项和拿来做决定的数字。
@@ -35,6 +35,14 @@ release 配置：`opt-level=3`、`lto=thin`、`codegen-units=1`、`debug=line-ta
 过滤没有一种表示全赢。`ScanCandidates` 构建最快（100 万行约 0.11 ms），但不做默认：交在每个选择率都是最慢的一档。正则只用 `regex::bytes`，`unicode(false)`，不声称兼容 Java 正则。10 万行上字面量 `Caught` 1.58 ms（31234 次命中），`error|fatal` 1.35 ms（0 次命中）；0 命中少了写回，不能说交替更便宜。
 
 行索引每百万行：AoS 24.0 MB，SoA 9.0 MB，Chunked 5.01 MB。批量取 4096 行是 AoS 最快，因为它本来就是 `LineSpan` 数组。单行跨度超过 `u32::MAX` 时 Chunked 返回 `GapTooWide`，不截断。
+
+## Windows 对照
+
+rustc 1.96.0，MSVC，不钉核。排序和 Linux 一致，默认路径不改。
+
+切行 8 MiB：标量 2503，memchr 5994，AVX2 11210，`scan_dispatch` 11948 MiB/s。64 MiB：标量 2597，memchr 5672，AVX2 7571，dispatch 8526。64 字节上这次 AVX2 是 7.0 ns，memchr 是 8.7 ns；Linux 上 64 字节是 memchr 更快。采用看的是 8 MiB，不因为这一格改。
+
+解析 8 MiB：基线 1458，类别表 1109，SWAR 1609，`parse_chosen` 1568 MiB/s。64 MiB：1363、1083、1652、1581。`alloc_bytes` 仍是 0。SWAR 仍然最快。
 
 ## 融合路径
 
