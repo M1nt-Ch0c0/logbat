@@ -1,0 +1,15 @@
+[package]
+name = "logbat-filter"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "包含、排除与级别的候选集合"
+publish = false
+
+[dependencies]
+logbat-types = { path = "../logbat-types" }
+regex = "1"
+
+[[bench]]
+name = "filter"
+harness = false

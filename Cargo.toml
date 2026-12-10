@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/logbat-types",
+    "crates/logbat-scan",
+    "crates/logbat-parse",
+    "crates/logbat-match",
+    "crates/logbat-filter",
+    "crates/logbat-index",
+]
+
+# 最终数字用 release。debug 信息只留行号，避免把完整调试信息算进运行时。
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"

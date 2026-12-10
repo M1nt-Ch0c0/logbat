@@ -1,0 +1,10 @@
+[package]
+name = "logbat-types"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "logbat 共享类型、错误语义、规范性向量和基准记录"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]

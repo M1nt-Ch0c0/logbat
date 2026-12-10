@@ -1,0 +1,15 @@
+[package]
+name = "logbat-scan"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "换行扫描：标量、memchr、AVX2"
+publish = false
+
+[dependencies]
+logbat-types = { path = "../logbat-types" }
+memchr = "2.7"
+
+[[bench]]
+name = "scan"
+harness = false

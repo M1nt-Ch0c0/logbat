@@ -1,0 +1,14 @@
+[package]
+name = "logbat-index"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "紧凑行偏移索引"
+publish = false
+
+[dependencies]
+logbat-types = { path = "../logbat-types" }
+
+[[bench]]
+name = "index"
+harness = false
