@@ -1,0 +1,23 @@
+[package]
+name = "scan-asm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "手写 AVX2 汇编切行，对照 intrinsic 与 memchr。探索包，不是默认实现。"
+
+# 自己的 workspace，避免改根 Cargo.toml 才能被 cargo 单独构建。
+[workspace]
+
+[dependencies]
+logbat-types = { path = "../../crates/logbat-types" }
+memchr = "2.7"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
