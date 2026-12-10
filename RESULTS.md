@@ -10,7 +10,7 @@ release 配置：`opt-level=3`、`lto=thin`、`codegen-units=1`、`debug=line-ta
 | --- | --- | --- |
 | 系统 | WSL2，`x86_64-unknown-linux-gnu` | Windows 11，`x86_64-pc-windows-msvc` |
 | rustc | 1.100.1 | 1.96.0 |
-| 算子基准 | 各 crate 的 `data/results.json`，`taskset -c 0` | 同目录的 `results-windows.json`。一次只跑一个基准，不钉核。切行、解析、匹配已落地，过滤和索引随重跑补上 |
+| 算子基准 | 各 crate 的 `data/results.json`，`taskset -c 0` | 同目录的 `results-windows.json`。一次只跑一个基准，不钉核。五个算子都已落地 |
 | 融合路径 | `crates/logbat/data/results.json` | `crates/logbat/data/results-windows.json` |
 
 各算子的完整表和落选理由在对应 crate 的 `DECISION.md`。这里只留采用项和拿来做决定的数字。
@@ -45,6 +45,10 @@ rustc 1.96.0，MSVC，不钉核。排序和 Linux 一致，默认路径不改。
 解析 8 MiB：基线 1458，类别表 1109，SWAR 1609，`parse_chosen` 1568 MiB/s。64 MiB：1363、1083、1652、1581。`alloc_bytes` 仍是 0。SWAR 仍然最快。
 
 字面匹配的选择也不改。短词 `Alpha`、大小写敏感，8 MiB 上 memmem 33633，specialized 32149；折叠则是 2856 对 22018。短语 `foo bar` 敏感在 8 MiB 上 specialized 这次略快（35508 对 31360），64 MiB 上 memmem 又略快（16561 对 15399），两边方向相反，仍用 memmem。折叠短语 8 MiB 是 20540 对 2296，仍用 specialized。带 `#` 的稀疏折叠 needle 上 memmem 更快，和 Linux 上看到的一样，不因此把普通单词的折叠路径改回库。
+
+过滤的分段也不改。100 万行的交：0.1% 时排序数组 1.54 µs，位图 13.1 µs；1% 时反过来，位图 13.6 µs，排序数组 66 µs。10% 和 50% 的位图交仍是约 13 µs。90% 的整段 `next_from` 仍是逐字节扫描最快（1.45 ms 对位图 2.62 ms），但它的交还是最慢的一档，继续不作为默认。正则 `Caught` 1.59 ms（31234 次命中），`error|fatal` 1.43 ms（0 次命中）。
+
+行索引体积没变：AoS 24.0 MB，SoA 9.0 MB，Chunked 5.01 MB。`line_span` 是 7.87 / 4.53 / 5.79 ns，`line_at_offset` 是 96.0 / 48.3 / 37.9 ns。Chunked 的按偏移找行仍然最快，批量 4096 行仍然是 AoS 最快（3.0 µs）。默认继续用 Chunked。
 
 ## 融合路径
 
