@@ -1,6 +1,10 @@
 # 待办：对齐 lognote 的能力
 
-后端行为在 `crates/logbat-session`。界面、快捷键、配色、检查更新仍然不做。正则仍是 Rust 引擎，不是 Java 正则。
+`crates/logbat-session` 是一版未参赛的草稿，用来把行为写通。按 [METHOD.md](METHOD.md)，它没有经过分组竞速和安静复测，不算采用。
+
+待办按组做：读入、格式、过滤、查看、老化测试。每一组先定裁判和得分，再同时做几套，交卷后安静重测，讨论过不公平的比较，赢的才合进默认路径。
+
+界面、快捷键、配色、检查更新仍然不做。正则仍是 Rust 引擎，不是 Java 正则。
 
 ## 已经有的
 
@@ -11,54 +15,56 @@
 
 ## 读入
 
-- [x] 打开一个文件。`Session::open_file`。
-- [x] 一次打开多个文件，按顺序接成一份日志。`open_files`。
-- [x] 把另一个文件追加到后面。已有行号不变，书签还在原来的行上。`append_file`。
-- [x] 跟着正在变长的文件读。`wait_growth` 会等到变长或超时。实现是定时查看长度，不是内核的文件通知。
-- [x] 文件被换掉或缩短。换了 inode 就保留旧行，再把新文件接上。同一文件变短就按新内容重读。
-- [x] 跑命令取日志，以及 `adb devices`。`start_command`、`stop_command`、`poll`、`list_adb_devices`。机器上没有 adb 时，列出设备会返回错误。
-- [x] 滚动缓冲上限，按行数丢掉最老的行。`set_scrollback`。
-- [x] 丢掉的行按行追加写进拆分目录。同一个 `set_scrollback` 的目录参数。
+裁判是 [INGEST.md](INGEST.md)。下面这些还没经过这一组的竞速。
+
+- [ ] 打开一个文件。`Session::open_file`。
+- [ ] 一次打开多个文件，按顺序接成一份日志。`open_files`。
+- [ ] 把另一个文件追加到后面。已有行号不变，书签还在原来的行上。`append_file`。
+- [ ] 跟着正在变长的文件读。`wait_growth` 会等到变长或超时。实现是定时查看长度，不是内核的文件通知。
+- [ ] 文件被换掉或缩短。换了 inode 就保留旧行，再把新文件接上。同一文件变短就按新内容重读。
+- [ ] 跑命令取日志，以及 `adb devices`。`start_command`、`stop_command`、`poll`、`list_adb_devices`。机器上没有 adb 时，列出设备会返回错误。
+- [ ] 滚动缓冲上限，按行数丢掉最老的行。`set_scrollback`。
+- [ ] 丢掉的行按行追加写进拆分目录。同一个 `set_scrollback` 的目录参数。
 
 ## 格式
 
-- [x] plain text。`LogFormat::plain`。
-- [x] `logcat -v time`。`LogFormat::logcat_time`。
-- [x] Android Studio 那种按空白分列、最后一列是正文。`LogFormat::android_studio`。
-- [x] 用户自己定列名、级别列、正文列和分隔符。`LogFormat::custom`。
-- [x] 一行里多种分隔符。`LogFormat::multi_separator`，空格和冒号都切。
-- [x] 换格式会按新列重拆已有的行，过滤还在。`set_format`。
+- [ ] plain text。`LogFormat::plain`。
+- [ ] `logcat -v time`。`LogFormat::logcat_time`。
+- [ ] Android Studio 那种按空白分列、最后一列是正文。`LogFormat::android_studio`。
+- [ ] 用户自己定列名、级别列、正文列和分隔符。`LogFormat::custom`。
+- [ ] 一行里多种分隔符。`LogFormat::multi_separator`，空格和冒号都切。
+- [ ] 换格式会按新列重拆已有的行，过滤还在。`set_format`。
 
 ## 过滤
 
-- [x] 显示条件和隐藏条件分开。`ViewFilter.show` 和 `hide`。
-- [x] `|` 把多个词或在一起。没有正则符号的按子串，有 `.[]{}()*+?^$\` 的才编译成正则。
-- [x] 这一次过滤可以不区分大小写。只折叠 ASCII。
-- [x] 按列过滤，多列之间是并且。`ViewFilter.columns`。
-- [x] 只看某些包名或进程名。先 `set_processes`，再 `ViewFilter.packages`。
-- [x] 级别阈值。`min_level` 为空就是不过滤级别。没有级别的行仍然留下。
-- [x] 查找和过滤分开。`set_find`、`find_next`、`find_prev` 只在已经滤出来的行里走。
-- [x] 查找同样可以是普通词或正则，也可以不区分大小写。
-- [x] 按名字保存和调出当前过滤。`save_preset`、`load_preset`。
-- [x] 把过滤和书签写进文件，再读回来。`save_view_file`、`load_view_file`。
+- [ ] 显示条件和隐藏条件分开。`ViewFilter.show` 和 `hide`。
+- [ ] `|` 把多个词或在一起。没有正则符号的按子串，有 `.[]{}()*+?^$\` 的才编译成正则。
+- [ ] 这一次过滤可以不区分大小写。只折叠 ASCII。
+- [ ] 按列过滤，多列之间是并且。`ViewFilter.columns`。
+- [ ] 只看某些包名或进程名。先 `set_processes`，再 `ViewFilter.packages`。
+- [ ] 级别阈值。`min_level` 为空就是不过滤级别。没有级别的行仍然留下。
+- [ ] 查找和过滤分开。`set_find`、`find_next`、`find_prev` 只在已经滤出来的行里走。
+- [ ] 查找同样可以是普通词或正则，也可以不区分大小写。
+- [ ] 按名字保存和调出当前过滤。`save_preset`、`load_preset`。
+- [ ] 把过滤和书签写进文件，再读回来。`save_view_file`、`load_view_file`。
 
 ## 查看
 
-- [x] 跳到某一行。`go_to`。
-- [x] 滤出结果的第一行和最后一行。`first`、`last`。
-- [x] 书签。`toggle_bookmarks` 可以一次改多行。`set_bookmarks_only` 只看打了书签的行。丢掉最老的行时，书签行号跟着减。
-- [x] 书签写在视图文件里，下次读回来还在。
-- [x] 按列返回字段。`Row.columns` 的顺序就是当前格式的列名。
-- [x] 进程名。`Row.process`，没有对应 pid 时为空。
-- [x] 查找命中在行里的起止位置。`Row.highlights`。颜色由调用方画。
-- [x] 取出一整行文本。`line_text`。
-- [x] 保存当前缓冲里的全部行，或只保存滤出来的行。`save_full`、`save_filtered`。
+- [ ] 跳到某一行。`go_to`。
+- [ ] 滤出结果的第一行和最后一行。`first`、`last`。
+- [ ] 书签。`toggle_bookmarks` 可以一次改多行。`set_bookmarks_only` 只看打了书签的行。丢掉最老的行时，书签行号跟着减。
+- [ ] 书签写在视图文件里，下次读回来还在。
+- [ ] 按列返回字段。`Row.columns` 的顺序就是当前格式的列名。
+- [ ] 进程名。`Row.process`，没有对应 pid 时为空。
+- [ ] 查找命中在行里的起止位置。`Row.highlights`。颜色由调用方画。
+- [ ] 取出一整行文本。`line_text`。
+- [ ] 保存当前缓冲里的全部行，或只保存滤出来的行。`save_full`、`save_filtered`。
 
 ## 老化测试
 
-- [x] 触发器：新行里出现指定文字时，用 `sh -c` 跑命令。那一行在环境变量 `LOG_LINE` 里。
-- [x] 添加、启动、停止、删除。`add_trigger`、`start_trigger`、`stop_trigger`、`delete_trigger`。
-- [x] 按行数把丢掉的旧行写进拆分文件。见滚动缓冲。
+- [ ] 触发器：新行里出现指定文字时，用 `sh -c` 跑命令。那一行在环境变量 `LOG_LINE` 里。
+- [ ] 添加、启动、停止、删除。`add_trigger`、`start_trigger`、`stop_trigger`、`delete_trigger`。
+- [ ] 按行数把丢掉的旧行写进拆分文件。见滚动缓冲。
 
 ## 明确不做
 

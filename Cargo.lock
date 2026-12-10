@@ -67,6 +67,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "logbat-ingest"
+version = "0.1.0"
+dependencies = [
+ "logbat-scan",
+ "logbat-types",
+]
+
+[[package]]
 name = "logbat-match"
 version = "0.1.0"
 dependencies = [
