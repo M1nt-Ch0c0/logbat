@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "fuse-shards"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "按字节片并行过滤。片是 read_at 窗口，不是整文件拷贝。"
+
+[dependencies]
+logbat-backend = { path = "../../crates/logbat-backend" }
+logbat-fuse = { path = "../../crates/logbat-fuse" }
+logbat-match = { path = "../../crates/logbat-match" }
+logbat-parse = { path = "../../crates/logbat-parse" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+logbat-types = { path = "../../crates/logbat-types" }
+memchr = "2"
+regex = "1"
+regex-syntax = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
