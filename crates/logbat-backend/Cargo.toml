@@ -1,0 +1,13 @@
+[package]
+name = "logbat-backend"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "日志后端竞速的共同接口、参照实现和裁判"
+publish = false
+
+[dependencies]
+logbat-types = { path = "../logbat-types" }
+logbat-scan = { path = "../logbat-scan" }
+logbat-parse = { path = "../logbat-parse" }
+logbat-match = { path = "../logbat-match" }
