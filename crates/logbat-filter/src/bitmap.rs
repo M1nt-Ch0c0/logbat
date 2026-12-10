@@ -58,7 +58,7 @@ impl BitmapCandidates {
     }
 
     fn from_words(universe: u32, words: Vec<u64>) -> Self {
-        let count = words.iter().map(|w| u64::from(w.count_ones())).sum();
+        let count = popcount_words(&words);
         Self {
             universe,
             words,
@@ -130,5 +130,66 @@ impl CandidateSet for BitmapCandidates {
             }
         }
         Ok(())
+    }
+}
+
+/// 位图基数。有 POPCNT 时用 `_popcnt64`，否则用可移植的 `count_ones`。
+///
+/// 默认 release 不传 `+popcnt`，`count_ones` 会被编成 SSE2 SWAR。
+/// `explore/popcnt-count` 里，15625 个 word 的求和在 10% 和 50% 上都快 50% 以上，两次运行都过了 15% 的采用线。
+/// 不改 `next_from`，也不把 `+popcnt` 写进整个 crate 的编译参数。
+#[allow(unsafe_code)]
+fn popcount_words(words: &[u64]) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::is_x86_feature_detected!("popcnt") {
+            // SAFETY: 运行时确认有 POPCNT。`_popcnt64` 只读这个整数。
+            return unsafe { popcount_words_popcnt(words) };
+        }
+    }
+    words.iter().map(|w| u64::from(w.count_ones())).sum()
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt")]
+#[allow(unsafe_code)]
+unsafe fn popcount_words_popcnt(words: &[u64]) -> u64 {
+    use std::arch::x86_64::_popcnt64;
+    let mut n = 0u64;
+    let mut chunks = words.chunks_exact(4);
+    for c in chunks.by_ref() {
+        n += _popcnt64(c[0] as i64) as u64;
+        n += _popcnt64(c[1] as i64) as u64;
+        n += _popcnt64(c[2] as i64) as u64;
+        n += _popcnt64(c[3] as i64) as u64;
+    }
+    for &w in chunks.remainder() {
+        n += _popcnt64(w as i64) as u64;
+    }
+    n
+}
+
+#[cfg(test)]
+mod popcount_tests {
+    use super::popcount_words;
+
+    #[test]
+    fn popcount_matches_count_ones() {
+        let words = [
+            0u64,
+            1,
+            u64::MAX,
+            0x5555_5555_5555_5555,
+            0x8000_0000_0000_0001,
+            0x0F0F_0F0F_0F0F_0F0F,
+        ];
+        let expect: u64 = words.iter().map(|w| u64::from(w.count_ones())).sum();
+        assert_eq!(popcount_words(&words), expect);
+        let mut more = vec![0u64; 65];
+        for (i, w) in more.iter_mut().enumerate() {
+            *w = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+        let expect: u64 = more.iter().map(|w| u64::from(w.count_ones())).sum();
+        assert_eq!(popcount_words(&more), expect);
     }
 }

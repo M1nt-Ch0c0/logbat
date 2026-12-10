@@ -3,7 +3,7 @@
 //! 一行是否保留的语义以 `logbat_types::line_kept` 为准，见仓库根目录 `CONTRACT.md` 第 7 节。
 //! [`regex_line_hits`] 只用 Rust `regex` crate，不是 `java.util.regex`。
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod bitmap;
 mod scan;

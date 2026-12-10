@@ -83,3 +83,11 @@ jne    <loop>
 空字的 `tzcnt` 得到 64，比较之后整字前进。`tzcnt` 前有一条 `mov $0x40, %ecx`，对 `tzcnt` 是多余的（它总会写下目标寄存器），但不是空字路径上的空洞。第一个字用 `shr`/`shl` 掩掉 `pos` 之前的位，然后同样 `tzcnt`。
 
 100 万行、1% 选择率的整段 `next_from` 是 75.4µs，约 7.5ns/命中。循环已经是「读一个字、tzcnt、和 64 比、下标加一」。手写 `test/jz` 顶多在空字上少一次比较，去不掉 `black_box` 带来的栈上往返，也改变不了和 sorted（258µs）、scan（305µs）的差距。源码继续用可移植的 `u64::trailing_zeros`，没有加 `target-feature`。没有一条能稳定赢的手写序列，所以不加汇编。
+
+## 基数改用运行时 popcnt
+
+`next_from` 不动。`from_words` 的求和改了。
+
+`explore/popcnt-count` 在同一台 i5-14500 上、默认 release（没有 `+popcnt`）里看到：`u64::count_ones` 被编成 SSE2 SWAR（`psrlw` / `pand` / `psadbw`），不是 `popcnt`。15625 个 word 的求和，10% 和 50% 上 `_popcnt64` 比 SWAR 快 54% 以上，两次运行都超过事先定的 15%。手写 `popcnt rcx, rcx` 也更快，但比 intrinsic 省不了那一次搬寄存器，不采用。
+
+主线在 `is_x86_feature_detected!("popcnt")` 为真时用 `_popcnt64`，否则仍用 `count_ones`。不给整个 crate 加 `target-feature=+popcnt`。
