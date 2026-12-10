@@ -1,0 +1,17 @@
+{
+  "name": "shards",
+  "cpu": "Intel(R) Core(TM) i5-14500",
+  "target": "x86_64-unknown-linux-gnu",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "bytes": 67108822,
+  "raw_lines": 928915,
+  "kept_after_first": 136087,
+  "index_bytes": 9297342,
+  "threads": 8,
+  "build_ns": 15490580,
+  "filter_ns": 31322748,
+  "window_ns": 3054,
+  "lookup_ns": 6324944,
+  "append_ns": 445512,
+  "score_ns": 47261894
+}
