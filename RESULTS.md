@@ -93,3 +93,5 @@ POPCNT 是例外：`_popcnt64` 两次都超过事先定的 15%，已经用在位
 正则采用 `regex/prefilter`：纯字面量和必现字面量先筛，其余才进引擎。安静机器上 64MiB 两次是 135.5 ms 和 83.3 ms，都快于 `regex-automata`（176.8 ms、212.0 ms）和逐行对照（235.9 ms）。噪声大，方向稳定。详见 [REGEX.md](REGEX.md)。
 
 大文件跟读采用 `follow/mmap`。64MiB、8MiB 预算，总分 251.1 ms；分块 LRU 285.1 ms；稀疏锚点 531.5 ms，但索引只有 227 KB。详见 [FOLLOW.md](FOLLOW.md)。这两场都是 Linux 数字。
+
+映射窗口上的过滤采用 `fuse/shards`。同一份 64MiB、8 线程，总分 78.0 ms；增量跟读 382.3 ms（`poll` 只有 0.16 ms，但过滤是单线程）；顺序重滤 557.0 ms，其中跟读整段重滤 135 ms。详见 [FUSE.md](FUSE.md)。
