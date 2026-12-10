@@ -1,0 +1,27 @@
+[package]
+name = "logbat-filter-tzcnt"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "位图候选集：标量最低位、trailing_zeros 与手写 tzcnt"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# 独立工位，不挂进仓库根 workspace。release 与根契约一致，且不打开 AVX-512。
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
+
+[dependencies]
+logbat-types = { path = "../../crates/logbat-types" }
+
+[[bench]]
+name = "walk"
+harness = false
