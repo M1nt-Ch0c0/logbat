@@ -99,6 +99,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "logbat-session"
+version = "0.1.0"
+dependencies = [
+ "logbat-parse",
+ "logbat-scan",
+ "logbat-types",
+ "regex",
+]
+
+[[package]]
 name = "logbat-types"
 version = "0.1.0"
 
