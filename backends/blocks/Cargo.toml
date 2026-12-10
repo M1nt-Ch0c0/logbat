@@ -1,0 +1,27 @@
+[package]
+name = "blocks"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "64KiB 分块行表日志后端"
+publish = false
+
+# 独立包，不加入仓库根 workspace。
+[workspace]
+
+[dependencies]
+logbat-backend = { path = "../../crates/logbat-backend" }
+logbat-match = { path = "../../crates/logbat-match" }
+logbat-parse = { path = "../../crates/logbat-parse" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+logbat-types = { path = "../../crates/logbat-types" }
+memchr = "2.7"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
