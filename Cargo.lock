@@ -49,6 +49,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "logbat-format"
+version = "0.1.0"
+dependencies = [
+ "logbat-types",
+ "regex",
+]
+
+[[package]]
 name = "logbat-fuse"
 version = "0.1.0"
 dependencies = [

@@ -28,6 +28,8 @@
 
 ## 格式
 
+裁判是 [FORMAT.md](FORMAT.md)。按 lognote 的正则切列，不按 `logbat-session` 那版草稿。
+
 - [ ] plain text。`LogFormat::plain`。
 - [ ] `logcat -v time`。`LogFormat::logcat_time`。
 - [ ] Android Studio 那种按空白分列、最后一列是正文。`LogFormat::android_studio`。
