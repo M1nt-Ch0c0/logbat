@@ -22,6 +22,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "logbat-backend"
+version = "0.1.0"
+dependencies = [
+ "logbat-match",
+ "logbat-parse",
+ "logbat-scan",
+ "logbat-types",
+]
+
+[[package]]
 name = "logbat-filter"
 version = "0.1.0"
 dependencies = [
