@@ -10,7 +10,7 @@ release 配置：`opt-level=3`、`lto=thin`、`codegen-units=1`、`debug=line-ta
 | --- | --- | --- |
 | 系统 | WSL2，`x86_64-unknown-linux-gnu` | Windows 11，`x86_64-pc-windows-msvc` |
 | rustc | 1.100.1 | 1.96.0 |
-| 算子基准 | 各 crate 的 `data/results.json`，`taskset -c 0` | 同目录的 `results-windows.json`。一次只跑一个基准，不钉核。切行和解析已落地，其余随重跑补上 |
+| 算子基准 | 各 crate 的 `data/results.json`，`taskset -c 0` | 同目录的 `results-windows.json`。一次只跑一个基准，不钉核。切行、解析、匹配已落地，过滤和索引随重跑补上 |
 | 融合路径 | `crates/logbat/data/results.json` | `crates/logbat/data/results-windows.json` |
 
 各算子的完整表和落选理由在对应 crate 的 `DECISION.md`。这里只留采用项和拿来做决定的数字。
@@ -43,6 +43,8 @@ rustc 1.96.0，MSVC，不钉核。排序和 Linux 一致，默认路径不改。
 切行 8 MiB：标量 2503，memchr 5994，AVX2 11210，`scan_dispatch` 11948 MiB/s。64 MiB：标量 2597，memchr 5672，AVX2 7571，dispatch 8526。64 字节上这次 AVX2 是 7.0 ns，memchr 是 8.7 ns；Linux 上 64 字节是 memchr 更快。采用看的是 8 MiB，不因为这一格改。
 
 解析 8 MiB：基线 1458，类别表 1109，SWAR 1609，`parse_chosen` 1568 MiB/s。64 MiB：1363、1083、1652、1581。`alloc_bytes` 仍是 0。SWAR 仍然最快。
+
+字面匹配的选择也不改。短词 `Alpha`、大小写敏感，8 MiB 上 memmem 33633，specialized 32149；折叠则是 2856 对 22018。短语 `foo bar` 敏感在 8 MiB 上 specialized 这次略快（35508 对 31360），64 MiB 上 memmem 又略快（16561 对 15399），两边方向相反，仍用 memmem。折叠短语 8 MiB 是 20540 对 2296，仍用 specialized。带 `#` 的稀疏折叠 needle 上 memmem 更快，和 Linux 上看到的一样，不因此把普通单词的折叠路径改回库。
 
 ## 融合路径
 
