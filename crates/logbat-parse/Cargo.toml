@@ -9,6 +9,9 @@ publish = false
 [dependencies]
 logbat-types = { path = "../logbat-types" }
 
+[dev-dependencies]
+logbat-types = { path = "../logbat-types" }
+
 [[bench]]
 name = "parse"
 harness = false
