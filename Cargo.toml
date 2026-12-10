@@ -15,6 +15,7 @@ members = [
     "crates/logbat-session",
     "crates/logbat-ingest",
     "crates/logbat-format",
+    "crates/logbat-view",
 ]
 
 # 最终数字用 release。debug 信息只留行号，避免把完整调试信息算进运行时。

@@ -1,0 +1,11 @@
+[package]
+name = "logbat-view"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "过滤竞速的接口和裁判。方案自己实现 View，不要改这个 crate。"
+publish = false
+
+[dependencies]
+logbat-types = { path = "../logbat-types" }
+regex = "1"
