@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "format-scan"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "格式竞速：内置格式用手写字节扫描切列。"
+
+[dependencies]
+logbat-format = { path = "../../crates/logbat-format" }
+regex = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
