@@ -1,0 +1,21 @@
+[package]
+name = "automata"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+logbat-regex = { path = "../../crates/logbat-regex" }
+logbat-types = { path = "../../crates/logbat-types" }
+regex-automata = "0.4.18"
+regex-syntax = "0.8.11"
+
+[dev-dependencies]
+logbat-filter = { path = "../../crates/logbat-filter" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
