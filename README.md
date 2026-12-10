@@ -23,4 +23,4 @@ cargo bench -p logbat-scan
 
 `cargo bench` 的 harness 自己计时，不使用 criterion。release 配置见根 `Cargo.toml`。
 
-最终串行数字在 Windows 原生工具链上复跑：`cargo.exe test --workspace --release` 与各 crate 的 `cargo.exe bench`。原始记录在各 crate 的 `data/results.json`。
+采用项和决定性数字在 [RESULTS.md](RESULTS.md)。Linux 原始记录在各 crate 的 `data/results.json`，Windows 复跑在同目录的 `results-windows.json`。
