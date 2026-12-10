@@ -40,6 +40,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "logbat-follow"
+version = "0.1.0"
+dependencies = [
+ "logbat-backend",
+ "logbat-scan",
+ "logbat-types",
+]
+
+[[package]]
 name = "logbat-index"
 version = "0.1.0"
 dependencies = [
@@ -58,6 +67,15 @@ dependencies = [
 name = "logbat-parse"
 version = "0.1.0"
 dependencies = [
+ "logbat-types",
+]
+
+[[package]]
+name = "logbat-regex"
+version = "0.1.0"
+dependencies = [
+ "logbat-filter",
+ "logbat-scan",
  "logbat-types",
 ]
 

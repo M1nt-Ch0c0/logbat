@@ -1,0 +1,12 @@
+[package]
+name = "logbat-follow"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "大文件驻留上限和追加跟读的接口与裁判。方案自己实现 FollowStore。"
+publish = false
+
+[dependencies]
+logbat-types = { path = "../logbat-types" }
+logbat-scan = { path = "../logbat-scan" }
+logbat-backend = { path = "../logbat-backend" }
