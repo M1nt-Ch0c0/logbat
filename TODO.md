@@ -15,16 +15,16 @@
 
 ## 读入
 
-裁判是 [INGEST.md](INGEST.md)。下面这些还没经过这一组的竞速。
+这一组已经竞速并采用 `ingest/tail` 的 `TailIngest`。数字和没采用的两套见 [INGEST.md](INGEST.md)。跟随是定时查看长度，不是内核的文件通知。
 
-- [ ] 打开一个文件。`Session::open_file`。
-- [ ] 一次打开多个文件，按顺序接成一份日志。`open_files`。
-- [ ] 把另一个文件追加到后面。已有行号不变，书签还在原来的行上。`append_file`。
-- [ ] 跟着正在变长的文件读。`wait_growth` 会等到变长或超时。实现是定时查看长度，不是内核的文件通知。
-- [ ] 文件被换掉或缩短。换了 inode 就保留旧行，再把新文件接上。同一文件变短就按新内容重读。
-- [ ] 跑命令取日志，以及 `adb devices`。`start_command`、`stop_command`、`poll`、`list_adb_devices`。机器上没有 adb 时，列出设备会返回错误。
-- [ ] 滚动缓冲上限，按行数丢掉最老的行。`set_scrollback`。
-- [ ] 丢掉的行按行追加写进拆分目录。同一个 `set_scrollback` 的目录参数。
+- [x] 打开一个文件。`open_files` 只给一个路径。
+- [x] 一次打开多个文件，按顺序接成一份日志。`open_files`。
+- [x] 把另一个文件追加到后面。已有行号不变，书签还在原来的行上。`append_file`。
+- [x] 跟着正在变长的文件读。`follow`、`poll`、`wait_growth`。
+- [x] 文件被换掉或缩短。换了 inode 就保留旧行，再把新文件接上。同一文件变短就按新内容重读。
+- [x] 跑命令取日志，以及 `adb devices`。`start_command`、`stop_command`、`poll`、`list_adb_devices`。机器上没有 adb 时，列出设备会返回错误。
+- [x] 滚动缓冲上限，按行数丢掉最老的行。`set_scrollback`。
+- [x] 丢掉的行按行追加写进拆分目录。同一个 `set_scrollback` 的目录参数。
 
 ## 格式
 
