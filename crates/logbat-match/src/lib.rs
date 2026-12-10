@@ -1,48 +1,36 @@
-//! 字面量子串匹配。实现要求见仓库根目录 `CONTRACT.md`。
-//! 本文件里的函数体是占位。不要改 `logbat-types`。
+//! 字面量子串匹配。语义见仓库根目录 `CONTRACT.md` 第 6 节。
+//!
+//! `ascii_case_fold` 只折叠 ASCII `A-Z`/`a-z`。`>= 0x80` 的字节按原值比较。
+//! 这不是 Unicode casefold，也不做单词边界。
+//!
+//! 四个入口都报告每一个起点（允许重叠），命中是绝对偏移 `[base + i, base + i + n)`。
+//! 空 needle 返回 [`Error::EmptyNeedle`]，不追加。
+
+mod baseline;
+mod memmem_find;
+mod specialized;
+mod util;
 
 use logbat_types::{ByteOffset, ByteSpan, Error};
 
-fn stub(name: &str) -> Result<(), Error> {
-    panic!("logbat-match::{name} 仍是占位实现");
-}
+pub use baseline::find_baseline;
+pub use memmem_find::find_memmem;
+pub use specialized::find_specialized;
 
-pub fn find_baseline(
-    _base: ByteOffset,
-    _hay: &[u8],
-    _needle: &[u8],
-    _ascii_case_fold: bool,
-    _out: &mut Vec<ByteSpan>,
-) -> Result<(), Error> {
-    stub("find_baseline")
-}
-
-pub fn find_memmem(
-    _base: ByteOffset,
-    _hay: &[u8],
-    _needle: &[u8],
-    _ascii_case_fold: bool,
-    _out: &mut Vec<ByteSpan>,
-) -> Result<(), Error> {
-    stub("find_memmem")
-}
-
-pub fn find_specialized(
-    _base: ByteOffset,
-    _hay: &[u8],
-    _needle: &[u8],
-    _ascii_case_fold: bool,
-    _out: &mut Vec<ByteSpan>,
-) -> Result<(), Error> {
-    stub("find_specialized")
-}
-
+/// 选中的实现。分派见 `DECISION.md`。
+///
+/// 单词和多词用同一条对外规则：ASCII 折叠并且 needle 里真有字母时走
+/// `find_specialized`，否则走 `find_memmem`。空格只改 specialized 内部锚点。
 pub fn find_chosen(
-    _base: ByteOffset,
-    _hay: &[u8],
-    _needle: &[u8],
-    _ascii_case_fold: bool,
-    _out: &mut Vec<ByteSpan>,
+    base: ByteOffset,
+    hay: &[u8],
+    needle: &[u8],
+    ascii_case_fold: bool,
+    out: &mut Vec<ByteSpan>,
 ) -> Result<(), Error> {
-    stub("find_chosen")
+    if ascii_case_fold && crate::util::has_ascii_letter(needle) {
+        find_specialized(base, hay, needle, ascii_case_fold, out)
+    } else {
+        find_memmem(base, hay, needle, ascii_case_fold, out)
+    }
 }
