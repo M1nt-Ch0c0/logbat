@@ -87,3 +87,9 @@ rustc 1.96.0，MSVC，不钉核。排序和 Linux 一致，默认路径不改。
 - 索引：`prefetcht0`。中位没有稳定超过 5%。
 
 POPCNT 是例外：`_popcnt64` 两次都超过事先定的 15%，已经用在位图基数上。没有给整个 crate 加 `+popcnt`。
+
+## 正则和跟读
+
+正则采用 `regex/prefilter`：纯字面量和必现字面量先筛，其余才进引擎。安静机器上 64MiB 两次是 135.5 ms 和 83.3 ms，都快于 `regex-automata`（176.8 ms、212.0 ms）和逐行对照（235.9 ms）。噪声大，方向稳定。详见 [REGEX.md](REGEX.md)。
+
+大文件跟读采用 `follow/mmap`。64MiB、8MiB 预算，总分 251.1 ms；分块 LRU 285.1 ms；稀疏锚点 531.5 ms，但索引只有 227 KB。详见 [FOLLOW.md](FOLLOW.md)。这两场都是 Linux 数字。
