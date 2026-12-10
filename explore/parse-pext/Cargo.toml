@@ -1,0 +1,23 @@
+[package]
+name = "logbat-parse-pext"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "BMI2 PEXT 与 SWAR 解析 threadtime 的对照实验"
+publish = false
+
+# 父目录是 logbat workspace。这里自成一个 workspace，避免改根 Cargo.toml。
+[workspace]
+resolver = "2"
+
+[dependencies]
+logbat-types = { path = "../../crates/logbat-types" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
