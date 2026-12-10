@@ -39,18 +39,18 @@
 
 ## 过滤
 
-裁判是 [VIEW.md](VIEW.md)。`|` 先拆开再决定是子串还是正则。
+这一组已经竞速并采用 `view/mask` 的 `Mask`。数字见 [VIEW.md](VIEW.md)。
 
-- [ ] 显示条件和隐藏条件分开。`ViewFilter.show` 和 `hide`。
-- [ ] `|` 把多个词或在一起。没有正则符号的按子串，有 `.[]{}()*+?^$\` 的才编译成正则。
-- [ ] 这一次过滤可以不区分大小写。只折叠 ASCII。
-- [ ] 按列过滤，多列之间是并且。`ViewFilter.columns`。
-- [ ] 只看某些包名或进程名。先 `set_processes`，再 `ViewFilter.packages`。
-- [ ] 级别阈值。`min_level` 为空就是不过滤级别。没有级别的行仍然留下。
-- [ ] 查找和过滤分开。`set_find`、`find_next`、`find_prev` 只在已经滤出来的行里走。
-- [ ] 查找同样可以是普通词或正则，也可以不区分大小写。
-- [ ] 按名字保存和调出当前过滤。`save_preset`、`load_preset`。
-- [ ] 把过滤和书签写进文件，再读回来。`save_view_file`、`load_view_file`。
+- [x] 显示条件和隐藏条件分开。`ViewSpec.show` 和 `hide`。两边都命中时这一行丢掉。
+- [x] `|` 把多个词或在一起。没有正则符号的按子串，有 `.[]{}()*+?^$\` 的才编译成正则。编译失败返回错误。
+- [x] 这一次过滤可以不区分大小写。只折叠 ASCII。
+- [x] 按列过滤，多列之间是并且。`ViewSpec.columns`。
+- [x] 只看某些包名或进程名。先 `set_processes`，再 `ViewSpec.packages`。
+- [x] 级别阈值。`min_level` 为空就是不过滤级别。没有级别的行仍然留下。
+- [x] 查找和过滤分开。`set_find`、`find_next`、`find_prev` 只在已经滤出来的行里走，到头不回头。
+- [x] 查找同样可以是普通词或正则，也可以不区分大小写。
+- [x] 按名字保存和调出当前过滤。`save_preset`、`load_preset`。不含查找和书签。
+- [x] 把过滤和书签写进文件，再读回来。`save_view_file`、`load_view_file`。
 
 ## 查看
 
