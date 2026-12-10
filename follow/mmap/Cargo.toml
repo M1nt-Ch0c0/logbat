@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "follow-mmap"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "用页对齐映射窗口跟读大日志，正文权威副本在磁盘上"
+publish = false
+
+[dependencies]
+logbat-follow = { path = "../../crates/logbat-follow" }
+logbat-backend = { path = "../../crates/logbat-backend" }
+logbat-match = { path = "../../crates/logbat-match" }
+logbat-parse = { path = "../../crates/logbat-parse" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+logbat-types = { path = "../../crates/logbat-types" }
+memmap2 = "0.9.5"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
