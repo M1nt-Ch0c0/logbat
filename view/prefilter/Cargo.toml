@@ -1,0 +1,20 @@
+[package]
+name = "view-prefilter"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "过滤竞速：纯子串先做字节搜索，正则只确认候选行"
+
+# 空工作区，避免被仓库根工作区吸收。根 Cargo.toml 不许改。
+[workspace]
+
+[dependencies]
+logbat-view = { path = "../../crates/logbat-view" }
+memchr = "=2.8.3"
+regex = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
