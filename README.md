@@ -2,7 +2,7 @@
 
 日志处理内核。只提供切行、threadtime 解析、字面匹配、过滤集合和行索引，外加可复跑的测试与基准。
 
-语义在 [CONTRACT.md](CONTRACT.md)。类型在 `crates/logbat-types`。lognote 只作只读行为参考，本仓库不改它。
+语义在 [CONTRACT.md](CONTRACT.md)。类型在 `crates/logbat-types`。组合路径在 `crates/logbat`：按 1 MiB 切块扫描，再解析、按级别和字面量融合过滤，返回保留行的起始偏移。lognote 只作只读行为参考，本仓库不改它。
 
 ## 假设
 
