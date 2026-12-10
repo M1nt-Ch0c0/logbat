@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "format-regex"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "格式竞速对照：四种内置和自定义都用 regex 切列。"
+publish = false
+
+[dependencies]
+logbat-format = { path = "../../crates/logbat-format" }
+regex = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
