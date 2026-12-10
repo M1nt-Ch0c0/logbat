@@ -1,0 +1,28 @@
+[package]
+name = "logbat-serial"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "单线程对照后端：整段扫描，过滤重扫行文本，追加整段重建"
+publish = false
+
+# 独立于仓库根工作区，避免改根 Cargo.toml。发布配置与根上一致。
+[workspace]
+resolver = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
+
+[dependencies]
+logbat-backend = { path = "../../crates/logbat-backend" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+logbat-parse = { path = "../../crates/logbat-parse" }
+logbat-match = { path = "../../crates/logbat-match" }
+logbat-index = { path = "../../crates/logbat-index" }
+logbat-types = { path = "../../crates/logbat-types" }
