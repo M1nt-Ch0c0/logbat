@@ -250,7 +250,7 @@ const H_FOLD: &[ByteSpan] = &[ByteSpan::new(10, 12)];
 const H_MID: &[ByteSpan] = &[ByteSpan::new(11, 13)];
 const H_PHRASE: &[ByteSpan] = &[ByteSpan::new(12, 19)];
 const H_INSIDE: &[ByteSpan] = &[ByteSpan::new(3, 6)];
-const H_BASE: &[ByteSpan] = &[ByteSpan::new(1000, 1003)];
+const H_BASE: &[ByteSpan] = &[ByteSpan::new(1000, 1003), ByteSpan::new(1003, 1006)];
 
 pub fn match_cases() -> Vec<MatchCase> {
     vec![

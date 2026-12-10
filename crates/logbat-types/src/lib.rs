@@ -142,6 +142,9 @@ mod tests {
         let phrase = cases.iter().find(|c| c.name == "phrase").unwrap();
         assert_eq!(phrase.hits.len(), 1);
         assert_eq!(phrase.hits[0].len(), 7);
+        let twice = cases.iter().find(|c| c.name == "absolute-base").unwrap();
+        assert_eq!(twice.hits.len(), 2);
+        assert_eq!(twice.hits[1], ByteSpan::new(1003, 1006));
     }
 
     #[test]
