@@ -28,14 +28,14 @@
 
 ## 格式
 
-裁判是 [FORMAT.md](FORMAT.md)。按 lognote 的正则切列，不按 `logbat-session` 那版草稿。
+这一组已经竞速并采用 `format/bytes` 的 `Bytes`。数字见 [FORMAT.md](FORMAT.md)。切列和 lognote 的正则一致，不是 `logbat-session` 那版草稿。
 
-- [ ] plain text。`LogFormat::plain`。
-- [ ] `logcat -v time`。`LogFormat::logcat_time`。
-- [ ] Android Studio 那种按空白分列、最后一列是正文。`LogFormat::android_studio`。
-- [ ] 用户自己定列名、级别列、正文列和分隔符。`LogFormat::custom`。
-- [ ] 一行里多种分隔符。`LogFormat::multi_separator`，空格和冒号都切。
-- [ ] 换格式会按新列重拆已有的行，过滤还在。`set_format`。
+- [x] plain text。`FormatSpec::plain`。
+- [x] `logcat -v time`。`FormatSpec::logcat_time`。
+- [x] Android Studio 那种按空白分列、最后一列是正文。`FormatSpec::android_studio`。正文里的连续空格留下。
+- [x] 用户自己定列数、级别列和分隔符。`FormatSpec::regex`。
+- [x] 一行里多种分隔符。`FormatSpec::multi_separator` 和 `FormatSpec::steps`。空 tag 也留下。
+- [x] 换格式会按新列重拆已有的行，已有的行和记号还在。`set_format`、`set_mark`。
 
 ## 过滤
 
