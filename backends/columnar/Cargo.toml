@@ -1,0 +1,25 @@
+[package]
+name = "logbat-columnar"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "列式过滤后端：建索引时留下每行级别，换过滤先按级别丢掉行"
+publish = false
+
+[workspace]
+
+[dependencies]
+logbat-backend = { path = "../../crates/logbat-backend" }
+logbat-parse = { path = "../../crates/logbat-parse" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+logbat-types = { path = "../../crates/logbat-types" }
+memchr = "2.8"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
