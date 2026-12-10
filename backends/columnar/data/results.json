@@ -1,0 +1,17 @@
+{
+  "name": "columnar",
+  "cpu": "Intel(R) Core(TM) i5-14500",
+  "target": "x86_64-unknown-linux-gnu",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "bytes": 67108822,
+  "raw_lines": 928915,
+  "kept_after_first": 136087,
+  "index_bytes": 9297158,
+  "threads": 1,
+  "build_ns": 53410372,
+  "filter_ns": 71069857,
+  "window_ns": 6412,
+  "lookup_ns": 7548432,
+  "append_ns": 83782,
+  "score_ns": 124570423
+}
