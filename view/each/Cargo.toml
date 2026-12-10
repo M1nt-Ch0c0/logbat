@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "view-each"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "过滤竞速对照：每一行单独判断。"
+
+[dependencies]
+logbat-view = { path = "../../crates/logbat-view" }
+regex = "1"
+
+# 独立工作区，不继承仓库根的 release。
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
