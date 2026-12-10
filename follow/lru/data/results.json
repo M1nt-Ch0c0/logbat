@@ -1,0 +1,28 @@
+{
+  "machine": {
+    "cpu_brand": "Intel(R) Core(TM) i5-14500",
+    "target": "x86_64-unknown-linux-gnu",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "opt_level": "3",
+    "os": "linux",
+    "rustflags": ""
+  },
+  "samples": [
+    {
+      "operator": "follow",
+      "candidate": "lru",
+      "input_bytes": 67166549,
+      "input_lines": 929715,
+      "iters": 1,
+      "elapsed_ns": 285571650,
+      "latency_ns": 285571650.000,
+      "throughput_mib_s": 224.304523,
+      "short64_ns": null,
+      "short4k_ns": null,
+      "alloc_bytes": null,
+      "index_bytes": 10386846,
+      "dispatch": "follow",
+      "notes": "open=65824244 filter=217021926 window=50468 random=2552489 poll=122523 resident=8380757 budget=8388608"
+    }
+  ]
+}
