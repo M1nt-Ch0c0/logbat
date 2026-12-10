@@ -1,0 +1,44 @@
+{
+  "machine": {
+    "cpu_brand": "Intel(R) Core(TM) i5-14500",
+    "target": "x86_64-unknown-linux-gnu",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "opt_level": "3",
+    "os": "linux",
+    "rustflags": ""
+  },
+  "samples": [
+    {
+      "operator": "regex",
+      "candidate": "automata",
+      "input_bytes": 8388565,
+      "input_lines": 116101,
+      "iters": 3,
+      "elapsed_ns": 45245556,
+      "latency_ns": 15081852.000,
+      "throughput_mib_s": 530.436116,
+      "short64_ns": 458455.000000,
+      "short4k_ns": null,
+      "alloc_bytes": null,
+      "index_bytes": null,
+      "dispatch": "rex",
+      "notes": "8MiB search sum; compile_ns=458455; score is 64MiB search only"
+    },
+    {
+      "operator": "regex",
+      "candidate": "automata",
+      "input_bytes": 67108822,
+      "input_lines": 928915,
+      "iters": 1,
+      "elapsed_ns": 133731245,
+      "latency_ns": 133731245.000,
+      "throughput_mib_s": 478.571481,
+      "short64_ns": 519831.000000,
+      "short4k_ns": null,
+      "alloc_bytes": null,
+      "index_bytes": null,
+      "dispatch": "rex",
+      "notes": "64MiB search sum; compile_ns=519831; score is 64MiB search only"
+    }
+  ]
+}
