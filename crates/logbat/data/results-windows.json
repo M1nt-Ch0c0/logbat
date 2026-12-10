@@ -1,0 +1,76 @@
+{
+  "machine": {
+    "cpu_brand": "Intel(R) Core(TM) i5-14500",
+    "target": "x86_64-pc-windows-msvc",
+    "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "opt_level": "3",
+    "os": "windows",
+    "rustflags": ""
+  },
+  "samples": [
+    {
+      "operator": "pipeline",
+      "candidate": "scan-parse-filter",
+      "input_bytes": 62,
+      "input_lines": 1,
+      "iters": 50,
+      "elapsed_ns": 7100,
+      "latency_ns": 142.000,
+      "throughput_mib_s": 416.393011,
+      "short64_ns": 142.000000,
+      "short4k_ns": null,
+      "alloc_bytes": 0,
+      "index_bytes": null,
+      "dispatch": "detect-once",
+      "notes": "64B-ish: fused serial path, chunk 1MiB, include Caught, exclude alpha, level>=I"
+    },
+    {
+      "operator": "pipeline",
+      "candidate": "scan-parse-filter",
+      "input_bytes": 2572,
+      "input_lines": 40,
+      "iters": 50,
+      "elapsed_ns": 209800,
+      "latency_ns": 4196.000,
+      "throughput_mib_s": 584.568718,
+      "short64_ns": null,
+      "short4k_ns": null,
+      "alloc_bytes": 64,
+      "index_bytes": null,
+      "dispatch": "detect-once",
+      "notes": "4k-ish: fused serial path, chunk 1MiB, include Caught, exclude alpha, level>=I"
+    },
+    {
+      "operator": "pipeline",
+      "candidate": "scan-parse-filter",
+      "input_bytes": 5411777,
+      "input_lines": 80000,
+      "iters": 5,
+      "elapsed_ns": 49945300,
+      "latency_ns": 9989060.000,
+      "throughput_mib_s": 516.672513,
+      "short64_ns": 229.000000,
+      "short4k_ns": 6026.000000,
+      "alloc_bytes": 131072,
+      "index_bytes": null,
+      "dispatch": "detect-once",
+      "notes": "8MiB: fused serial path, chunk 1MiB, include Caught, exclude alpha, level>=I"
+    },
+    {
+      "operator": "pipeline",
+      "candidate": "scan-parse-filter",
+      "input_bytes": 43304404,
+      "input_lines": 640000,
+      "iters": 3,
+      "elapsed_ns": 239260900,
+      "latency_ns": 79753633.333,
+      "throughput_mib_s": 517.823404,
+      "short64_ns": null,
+      "short4k_ns": null,
+      "alloc_bytes": 1048576,
+      "index_bytes": null,
+      "dispatch": "detect-once",
+      "notes": "64MiB: fused serial path, chunk 1MiB, include Caught, exclude alpha, level>=I"
+    }
+  ]
+}
