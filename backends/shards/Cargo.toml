@@ -1,0 +1,28 @@
+[package]
+name = "logbat-shards"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "按换行分片、用 std::thread 并行建索引和过滤的日志后端"
+
+# 独立包，不进仓库根 workspace，避免改根 Cargo.toml。
+[workspace]
+
+[dependencies]
+logbat-backend = { path = "../../crates/logbat-backend" }
+logbat-match = { path = "../../crates/logbat-match" }
+logbat-parse = { path = "../../crates/logbat-parse" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+logbat-types = { path = "../../crates/logbat-types" }
+memchr = "2.7"
+
+# 和仓库根的 release 一致。这个包是独立 workspace，不会继承根配置。
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
