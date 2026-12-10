@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "logbat-fuse-incremental"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "单线程增量跟读。换条件整段过滤，poll 只处理新字节和未完成的最后一行。"
+
+[dependencies]
+logbat-fuse = { path = "../../crates/logbat-fuse" }
+logbat-backend = { path = "../../crates/logbat-backend" }
+logbat-match = { path = "../../crates/logbat-match" }
+logbat-parse = { path = "../../crates/logbat-parse" }
+logbat-scan = { path = "../../crates/logbat-scan" }
+logbat-types = { path = "../../crates/logbat-types" }
+memchr = "2"
+regex = "1"
+regex-syntax = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
