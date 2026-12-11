@@ -290,37 +290,21 @@ impl View for Prefilter {
         if self.find.is_empty() {
             return None;
         }
-        let mut i = 0;
-        while i < self.kept.len() {
-            let idx = self.kept[i];
-            i += 1;
-            if self.cursor.is_some_and(|cursor| idx <= cursor) {
-                continue;
-            }
-            if query_hit_line(&self.find, &self.lines, idx as usize) {
-                self.cursor = Some(idx);
-                return Some(idx);
-            }
-        }
-        None
+        let start = self.cursor.map_or(0, |cursor| self.kept.partition_point(|&id| id <= cursor));
+        let found = self.kept[start..].iter().copied().find(|&idx| query_hit_line(&self.find, &self.lines, idx as usize))?;
+        self.cursor = Some(found);
+        Some(found)
     }
 
     fn find_prev(&mut self) -> Option<u64> {
         if self.find.is_empty() {
             return None;
         }
-        let mut i = self.kept.len();
-        while i > 0 {
-            i -= 1;
-            let idx = self.kept[i];
-            if self.cursor.is_some_and(|cursor| idx < cursor)
-                && query_hit_line(&self.find, &self.lines, idx as usize)
-            {
-                self.cursor = Some(idx);
-                return Some(idx);
-            }
-        }
-        None
+        let cursor = self.cursor?;
+        let end = self.kept.partition_point(|&id| id < cursor);
+        let found = self.kept[..end].iter().rev().copied().find(|&idx| query_hit_line(&self.find, &self.lines, idx as usize))?;
+        self.cursor = Some(found);
+        Some(found)
     }
 
     fn save_preset(&mut self, name: &str) {
@@ -690,12 +674,6 @@ fn ascii_lower(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().copied().map(ascii_lower_byte).collect()
 }
 
-fn ascii_lower_inplace(bytes: &mut [u8]) {
-    for byte in bytes {
-        *byte = ascii_lower_byte(*byte);
-    }
-}
-
 struct Bits {
     words: Vec<u64>,
 }
@@ -721,309 +699,35 @@ impl Bits {
 
 /// 从正则里抽出「命中则一定出现」的字节串。解析不了、或这段可以匹配空串时返回空，调用方改扫无法先筛的行。
 fn required_literals(pattern: &str, fold: bool) -> Vec<Lit> {
-    let Some(node) = parse_pattern(pattern.as_bytes()) else {
+    use regex_syntax::hir::HirKind;
+
+    let Ok(hir) = regex_syntax::ParserBuilder::new()
+        .unicode(false)
+        .utf8(false)
+        .case_insensitive(fold)
+        .build()
+        .parse(pattern)
+    else {
         return Vec::new();
     };
-    if node.nullable {
-        return Vec::new();
-    }
     let mut needs = Vec::new();
-    for mut part in node.parts {
-        if part.is_empty() {
-            continue;
+    let mut pending = vec![&hir];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            HirKind::Literal(lit) if !lit.0.is_empty() => {
+                if fold {
+                    needs.push(Lit::new(&ascii_lower(&lit.0), true));
+                } else {
+                    needs.push(Lit::new(&lit.0, false));
+                }
+            }
+            HirKind::Concat(parts) => pending.extend(parts),
+            HirKind::Capture(group) => pending.push(&group.sub),
+            HirKind::Repetition(rep) if rep.min > 0 => pending.push(&rep.sub),
+            _ => {}
         }
-        if fold {
-            ascii_lower_inplace(&mut part);
-        }
-        needs.push(Lit::new(&part, fold));
     }
     needs
-}
-
-struct Node {
-    parts: Vec<Vec<u8>>,
-    nullable: bool,
-    pure: Option<Vec<u8>>,
-}
-
-fn lit_node(bytes: Vec<u8>) -> Node {
-    Node {
-        parts: vec![bytes.clone()],
-        nullable: false,
-        pure: Some(bytes),
-    }
-}
-
-fn gap_node() -> Node {
-    Node {
-        parts: Vec::new(),
-        nullable: false,
-        pure: None,
-    }
-}
-
-fn anchor_node() -> Node {
-    Node {
-        parts: Vec::new(),
-        nullable: true,
-        pure: Some(Vec::new()),
-    }
-}
-
-fn concat(a: Node, b: Node) -> Node {
-    if a.nullable && a.parts.is_empty() && a.pure.as_ref().is_some_and(|part| part.is_empty()) {
-        return b;
-    }
-    if b.nullable && b.parts.is_empty() && b.pure.as_ref().is_some_and(|part| part.is_empty()) {
-        return a;
-    }
-    if let (Some(left), Some(right)) = (&a.pure, &b.pure) {
-        if !a.nullable && !b.nullable {
-            let mut merged = Vec::with_capacity(left.len() + right.len());
-            merged.extend_from_slice(left);
-            merged.extend_from_slice(right);
-            return lit_node(merged);
-        }
-    }
-    let mut parts = Vec::new();
-    if !a.nullable {
-        parts.extend(a.parts);
-    }
-    if !b.nullable {
-        parts.extend(b.parts);
-    }
-    Node {
-        parts,
-        nullable: a.nullable && b.nullable,
-        pure: None,
-    }
-}
-
-fn quantify(node: Node, min: u32) -> Node {
-    if min == 0 || node.nullable {
-        return Node {
-            parts: Vec::new(),
-            nullable: true,
-            pure: None,
-        };
-    }
-    if let Some(lit) = node.pure {
-        if min == 1 {
-            return lit_node(lit);
-        }
-        if lit.len().saturating_mul(min as usize) > 128 {
-            return Node {
-                parts: vec![lit],
-                nullable: false,
-                pure: None,
-            };
-        }
-        let mut repeated = Vec::with_capacity(lit.len() * min as usize);
-        for _ in 0..min {
-            repeated.extend_from_slice(&lit);
-        }
-        return lit_node(repeated);
-    }
-    Node {
-        parts: node.parts,
-        nullable: false,
-        pure: None,
-    }
-}
-
-struct Parser<'a> {
-    s: &'a [u8],
-    i: usize,
-}
-
-fn parse_pattern(bytes: &[u8]) -> Option<Node> {
-    let mut parser = Parser { s: bytes, i: 0 };
-    let node = parser.parse_branch()?;
-    if parser.i != parser.s.len() {
-        return None;
-    }
-    Some(node)
-}
-
-impl<'a> Parser<'a> {
-    fn eof(&self) -> bool {
-        self.i >= self.s.len()
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.s.get(self.i).copied()
-    }
-
-    fn bump(&mut self) -> Option<u8> {
-        let byte = self.peek()?;
-        self.i += 1;
-        Some(byte)
-    }
-
-    fn parse_branch(&mut self) -> Option<Node> {
-        let mut acc = anchor_node();
-        while !self.eof() && self.peek() != Some(b')') {
-            let atom = self.parse_atom()?;
-            let min = self.parse_quant()?;
-            acc = concat(acc, quantify(atom, min));
-        }
-        Some(acc)
-    }
-
-    fn parse_atom(&mut self) -> Option<Node> {
-        match self.bump()? {
-            b'^' | b'$' => Some(anchor_node()),
-            b'.' => Some(gap_node()),
-            b'(' => self.parse_group(),
-            b'[' => self.parse_class(),
-            b'\\' => self.parse_escape(),
-            b'*' | b'+' | b'?' => None,
-            byte => Some(lit_node(vec![byte])),
-        }
-    }
-
-    fn parse_group(&mut self) -> Option<Node> {
-        if self.peek() == Some(b'?') {
-            self.bump();
-            if self.bump()? != b':' {
-                return None;
-            }
-        }
-        let inner = self.parse_branch()?;
-        if self.bump()? != b')' {
-            return None;
-        }
-        Some(inner)
-    }
-
-    fn parse_class(&mut self) -> Option<Node> {
-        if self.peek() == Some(b'^') {
-            self.bump();
-        }
-        let mut first = true;
-        loop {
-            let byte = self.bump()?;
-            if byte == b']' && !first {
-                break;
-            }
-            first = false;
-            if byte == b'\\' && self.bump().is_none() {
-                return None;
-            }
-        }
-        Some(gap_node())
-    }
-
-    fn parse_escape(&mut self) -> Option<Node> {
-        match self.bump()? {
-            b'a' => Some(lit_node(vec![0x07])),
-            b'f' => Some(lit_node(vec![0x0c])),
-            b't' => Some(lit_node(vec![b'\t'])),
-            b'n' => Some(lit_node(vec![b'\n'])),
-            b'r' => Some(lit_node(vec![b'\r'])),
-            b'v' => Some(lit_node(vec![0x0b])),
-            b'A' | b'z' | b'Z' | b'b' | b'B' => Some(anchor_node()),
-            b'd' | b'D' | b's' | b'S' | b'w' | b'W' => Some(gap_node()),
-            byte @ (b'\\' | b'.' | b'|' | b'?' | b'*' | b'+' | b'(' | b')' | b'[' | b']'
-            | b'{' | b'}' | b'^' | b'$' | b'-') => Some(lit_node(vec![byte])),
-            b'x' => self.parse_hex(),
-            _ => None,
-        }
-    }
-
-    fn parse_hex(&mut self) -> Option<Node> {
-        if self.peek() == Some(b'{') {
-            self.bump();
-            let start = self.i;
-            while self.peek().is_some_and(|byte| byte.is_ascii_hexdigit()) {
-                self.bump();
-            }
-            if self.bump()? != b'}' || self.i - 1 == start {
-                return None;
-            }
-            let digits = std::str::from_utf8(&self.s[start..self.i - 1]).ok()?;
-            let value = u32::from_str_radix(digits, 16).ok()?;
-            if value > 0xff {
-                return None;
-            }
-            return Some(lit_node(vec![value as u8]));
-        }
-        let hi = hex_val(self.bump()?)?;
-        let lo = hex_val(self.bump()?)?;
-        Some(lit_node(vec![(hi << 4) | lo]))
-    }
-
-    fn parse_quant(&mut self) -> Option<u32> {
-        let min = match self.peek() {
-            Some(b'*') => {
-                self.bump();
-                0
-            }
-            Some(b'+') => {
-                self.bump();
-                1
-            }
-            Some(b'?') => {
-                self.bump();
-                0
-            }
-            Some(b'{') => self.parse_brace()?,
-            _ => return Some(1),
-        };
-        if matches!(self.peek(), Some(b'?' | b'+')) {
-            self.bump();
-        }
-        Some(min)
-    }
-
-    fn parse_brace(&mut self) -> Option<u32> {
-        self.bump();
-        if self.peek() == Some(b',') {
-            self.bump();
-            let _max = self.parse_number()?;
-            if self.bump()? != b'}' {
-                return None;
-            }
-            return Some(0);
-        }
-        let min = self.parse_number()?;
-        if self.peek() == Some(b'}') {
-            self.bump();
-            return Some(min);
-        }
-        if self.bump()? != b',' {
-            return None;
-        }
-        if self.peek() == Some(b'}') {
-            self.bump();
-            return Some(min);
-        }
-        let max = self.parse_number()?;
-        if self.bump()? != b'}' || max < min {
-            return None;
-        }
-        Some(min)
-    }
-
-    fn parse_number(&mut self) -> Option<u32> {
-        let start = self.i;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.bump();
-        }
-        if self.i == start {
-            return None;
-        }
-        std::str::from_utf8(&self.s[start..self.i]).ok()?.parse().ok()
-    }
-}
-
-fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -1055,6 +759,15 @@ mod tests {
             fields: fields.iter().map(|field| field.as_bytes().to_vec()).collect(),
             level,
             pid,
+        }
+    }
+
+    #[test]
+    fn variable_repeats_and_nested_classes_keep_real_matches() {
+        let rows = [row("abbc", &["abbc"], None, None)];
+        for pattern in ["ab+c", "ab{1,3}c", "a[[:alpha:]]+c"] {
+            assert_same(&rows, &ViewSpec { show: pattern.into(), ..ViewSpec::default() });
+            assert_same(&rows, &ViewSpec { columns: vec![(0, pattern.into())], ..ViewSpec::default() });
         }
     }
 

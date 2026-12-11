@@ -1,0 +1,125 @@
+"""Run the desktop host, or verify a packaged copy through its normal startup path."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+
+
+def exercise_window(webview, report):
+    window = None
+    try:
+        deadline = time.monotonic() + 45
+        while not webview.windows and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not webview.windows:
+            raise TimeoutError("Native window did not start")
+        window = webview.windows[0]
+
+        def wait_for(condition):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if window.run_js(f"({condition}) ? 'ready' : 'waiting'") == "ready":
+                    return
+                time.sleep(0.1)
+            raise TimeoutError(condition)
+
+        wait_for("typeof window.logbatClient?.api === 'function'")
+        window.run_js("""void window.logbatClient.api('prefsGet').then(prefs => {
+            document.documentElement.dataset.nativePicker = String(prefs.nativePicker);
+        })""")
+        wait_for("document.documentElement.dataset.nativePicker === 'true'")
+        wait_for("""document.querySelectorAll('tr[data-pane=full]').length === 3 &&
+            document.querySelector('tr[data-pane=full][data-idx="1"]')
+              ?.textContent.includes('网络 timeout')""")
+        window.run_js("document.querySelector('[data-do=addFilter]').click()")
+        window.run_js("""(() => {
+            const input=document.querySelector('input[data-filter="0:pattern"]');
+            input.value='timeout';
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+        })()""")
+        wait_for("""document.querySelectorAll('tr[data-pane=filtered]').length === 1 &&
+            document.querySelector('tr[data-pane=filtered]').dataset.idx === '1' &&
+            document.querySelector('tr[data-pane=filtered]').textContent.includes('网络 timeout')""")
+        report.update(ok=True, engine=window.run_js("navigator.userAgent"),
+                      matched_line=1, raw_count=3)
+    except Exception as exc:
+        report.update(ok=False, error=str(exc))
+    finally:
+        if window is not None:
+            window.destroy()
+
+
+def run_host():
+    from serve import main as serve
+
+    if sys.argv[1:2] != ["--self-test"]:
+        serve()
+        return 0
+    if len(sys.argv) < 3:
+        raise SystemExit("--self-test requires a report destination")
+    report_path = Path(sys.argv[2])
+    del sys.argv[1:3]
+    import webview
+
+    result = {"ok": False}
+    worker = threading.Thread(target=exercise_window, args=(webview, result), daemon=True)
+    worker.start()
+    try:
+        serve()
+        worker.join(timeout=5)
+    except Exception as exc:
+        result.update(ok=False, error=str(exc))
+    report_path.write_text(json.dumps(result, ensure_ascii=True), encoding="utf-8")
+    return 0 if result["ok"] else 1
+
+
+def verify(args):
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        if args.bundle:
+            archive = args.bundle.resolve(strict=True)
+            if sys.platform == "darwin":
+                subprocess.run(["ditto", "-x", "-k", str(archive), str(work)], check=True)
+                launcher = work / "Logbat.app/Contents/MacOS/Logbat"
+            elif os.name == "nt":
+                with zipfile.ZipFile(archive) as packed:
+                    packed.extractall(work)
+                launcher = work / "Logbat/Logbat.exe"
+            else:
+                raise SystemExit("Run the packaged smoke on its macOS or Windows host")
+            command = [str(launcher)]
+        else:
+            command = [sys.executable, str(Path(__file__).resolve())]
+        source = work / "设备.log"
+        source.write_bytes("alpha\n网络 timeout\nomega\n".encode("utf-8"))
+        report = work / "result.json"
+        command.extend(["--self-test", str(report), "--desktop",
+                        "--profile-dir", str(work / "profile"),
+                        "--capture-dir", str(work / "capture"), str(source)])
+        if args.bridge:
+            command.extend(["--bridge", str(args.bridge.resolve(strict=True))])
+        proc = subprocess.run(command, cwd=work, timeout=100)
+        if not report.is_file():
+            raise SystemExit(f"Desktop launcher exited {proc.returncode} without a test report")
+        result = json.loads(report.read_text(encoding="utf-8"))
+        print(json.dumps(result, ensure_ascii=True))
+        if args.report:
+            args.report.write_text(json.dumps(result, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
+        return 0 if proc.returncode == 0 and result.get("ok") is True else 1
+
+
+if __name__ == "__main__":
+    if getattr(sys, "frozen", False) or sys.argv[1:2] == ["--self-test"]:
+        sys.exit(run_host())
+    parser = argparse.ArgumentParser(description=__doc__)
+    host = parser.add_mutually_exclusive_group(required=True)
+    host.add_argument("--bundle", type=Path, help="Native release ZIP")
+    host.add_argument("bridge", nargs="?", type=Path, help="Rust executable for a source-tree smoke")
+    parser.add_argument("--report", type=Path)
+    sys.exit(verify(parser.parse_args()))

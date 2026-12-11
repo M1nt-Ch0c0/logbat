@@ -1,6 +1,6 @@
 //! 十块功能的朴素实现。故意直白、正确、慢。
 //!
-//! 逐字节前进。不使用 SIMD、memchr、分片、mmap，也不做增量更新。一行可以变成 `String`。
+//! 逐字节前进。不使用 SIMD、memchr、分片、mmap，也不做增量更新。可以按行复制原始字节。
 
 /// 逐字节找 LF。内容区间不含终结符。CRLF 的 CR 不算内容。没有结尾换行的最后一行也要。
 pub fn scan(bytes: &[u8]) -> Vec<(u64, u64)> {
@@ -24,7 +24,7 @@ pub fn scan(bytes: &[u8]) -> Vec<(u64, u64)> {
     out
 }
 
-/// 很简单的 threadtime。级别是单独一个 V/D/I/W/E/F 字节。解析失败返回 None。不要分配。
+/// 很简单的 threadtime。级别是单独一个 V/D/I/W/E/F/S 字节。解析失败返回 None。不要分配。
 pub fn parse_level(line: &[u8]) -> Option<u8> {
     if line.last() == Some(&b'\r') {
         return None;
@@ -37,7 +37,7 @@ pub fn parse_level(line: &[u8]) -> Option<u8> {
     i = skip_u32(line, i)?;
     i = skip_spaces(line, i)?;
     let level = *line.get(i)?;
-    if !matches!(level, b'V' | b'D' | b'I' | b'W' | b'E' | b'F') {
+    if !matches!(level, b'V' | b'D' | b'I' | b'W' | b'E' | b'F' | b'S') {
         return None;
     }
     if !tag_has_colon(line, i + 1) {
@@ -112,20 +112,16 @@ pub fn regex_lines(lines: &[&[u8]], pattern: &str) -> Result<Vec<u32>, String> {
     Ok(hits)
 }
 
-/// 先把所有行收成 Vec<String>，再逐行 contains，返回保留行的起点。
+/// 先复制所有行，再逐行按原始字节匹配，返回保留行的起点。
 pub fn backend_keep(bytes: &[u8], include: &[u8]) -> Vec<u64> {
     let mut lines = Vec::new();
-    let mut starts = Vec::new();
     for (start, end) in scan(bytes) {
-        let text = &bytes[start as usize..end as usize];
-        lines.push(String::from_utf8_lossy(text).into_owned());
-        starts.push(start);
+        lines.push((start, bytes[start as usize..end as usize].to_vec()));
     }
-    let needle = String::from_utf8_lossy(include);
     let mut kept = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        if needle.is_empty() || line.contains(needle.as_ref()) {
-            kept.push(starts[i]);
+    for (start, line) in lines {
+        if include.is_empty() || line.windows(include.len()).any(|window| window == include) {
+            kept.push(start);
         }
     }
     kept

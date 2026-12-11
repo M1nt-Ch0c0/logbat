@@ -123,6 +123,7 @@ impl FusedStore for Reread {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, FuseError> {
+        spec.validate().map_err(FuseError::Log)?;
         self.active = Active::Literal {
             level: spec.level,
             include: spec.include.iter().map(|n| n.to_vec()).collect(),

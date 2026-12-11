@@ -3,14 +3,15 @@ use logbat_types::{
 };
 
 use super::{
-    scan_avx2, scan_dispatch, scan_dispatch_detect_every_call, scan_memchr, scan_scalar,
+    scan_avx2, scan_avx512, scan_dispatch, scan_dispatch_detect_every_call, scan_memchr, scan_scalar,
 };
 
-fn all_fns() -> [(&'static str, ScanFn); 5] {
+fn all_fns() -> [(&'static str, ScanFn); 6] {
     [
         ("scalar", scan_scalar),
         ("memchr", scan_memchr),
         ("avx2", scan_avx2),
+        ("avx512bw", scan_avx512),
         ("dispatch", scan_dispatch),
         ("detect-every-call", scan_dispatch_detect_every_call),
     ]
@@ -299,6 +300,50 @@ fn vector_group_cr_pairs_with_next_lf() {
         let (got, st) = scan_chunks(f, 0, buf, &chunks, true);
         assert_lines(name, &got, &expect);
         assert_eq!(st, expect_st, "{name}");
+    }
+}
+
+#[test]
+fn dispatch_preserves_crlf_at_large_buffer_threshold() {
+    let cutoff = 64 << 20;
+    let mut data = vec![b'x'; cutoff + 1];
+    data[0] = b'\n';
+    data[cutoff - 2] = b'\r';
+    data[cutoff - 1] = b'\n';
+    for len in [cutoff - 1, cutoff, cutoff + 1] {
+        let mut out = Vec::new();
+        let state = scan_dispatch(2, &data[..len], ScanState::new(Some(0), true), true, &mut out);
+        let mut expect = vec![LineSpan::new(0, 1, 2)];
+        if len < cutoff {
+            expect.push(LineSpan::new(3, 2 + len as u64, 0));
+        } else {
+            expect.push(LineSpan::new(3, cutoff as u64, 2));
+            if len > cutoff {
+                expect.push(LineSpan::new(2 + cutoff as u64, 2 + len as u64, 0));
+            }
+        }
+        assert_eq!(out, expect);
+        assert_eq!(state, ScanState::default());
+    }
+}
+
+#[test]
+fn all_64_mask_bits_and_tail_lengths() {
+    // 每个位都作为唯一换行、唯一非换行各出现一次；块首 LF 还要读取上一块携带的 CR。
+    for lane in 0..64 {
+        for dense in [false, true] {
+            let mut storage = [if dense { b'\n' } else { b'x' }; 128];
+            storage[1 + lane] = if dense { b'x' } else { b'\n' };
+            for tail in 0..64 {
+                let buf = &storage[1..1 + 64 + tail];
+                let base = 1u64 << 33;
+                let state = ScanState::new(Some(base - 3), true);
+                let (expect, end) = oracle(base, buf, state, false);
+                let mut got = Vec::new();
+                let got_end = scan_avx512(base, buf, state, false, &mut got);
+                assert_eq!((got, got_end), (expect, end), "lane {lane}, tail {tail}, dense {dense}");
+            }
+        }
     }
 }
 

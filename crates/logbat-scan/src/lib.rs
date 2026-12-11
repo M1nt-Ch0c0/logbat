@@ -8,16 +8,9 @@ use std::sync::OnceLock;
 
 use logbat_types::{ByteOffset, LineSpan, ScanFn, ScanState};
 
-/// 8MiB 吞吐选定的热路径。改这个常量后必须重跑 bench，并更新 `DECISION.md`。
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-enum Hot {
-    Avx2,
-    Memchr,
-    Scalar,
-}
-
-const HOT: Hot = Hot::Avx2;
+// 当前 Xeon 上 64 MiB 的四轮正反序对比均由 AVX-512BW 取胜。
+#[cfg(target_arch = "x86_64")]
+const WIDE_SCAN_MIN_BYTES: usize = 64 << 20;
 
 #[inline(always)]
 fn line_start_of(base: ByteOffset, state: ScanState) -> ByteOffset {
@@ -142,15 +135,9 @@ pub fn scan_memchr(
     finish(base, buf, line_start, state.prev_was_cr, eof, out)
 }
 
+#[cfg(target_arch = "x86_64")]
 fn avx2_detected() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        std::arch::is_x86_feature_detected!("avx2")
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
+    std::arch::is_x86_feature_detected!("avx2")
 }
 
 pub fn scan_avx2(
@@ -280,21 +267,82 @@ unsafe fn emit_mask(
     }
 }
 
-fn selected(avx2: bool) -> ScanFn {
-    if HOT == Hot::Memchr {
-        scan_memchr
-    } else if HOT == Hot::Avx2 && avx2 {
-        #[cfg(target_arch = "x86_64")]
-        {
-            return scan_avx2_nocheck;
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        {
-            scan_scalar
-        }
-    } else {
-        scan_scalar
+/// 在支持 AVX-512BW 的 CPU 上同时检查 64 个字节；其他平台沿用 AVX2 或标量。
+pub fn scan_avx512(
+    base: ByteOffset,
+    buf: &[u8],
+    state: ScanState,
+    eof: bool,
+    out: &mut Vec<LineSpan>,
+) -> ScanState {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx512bw") {
+        // SAFETY: 检测包含 OS 对 ZMM 和掩码寄存器状态的支持。
+        return unsafe { scan_avx512_inner(base, buf, state, eof, out) };
     }
+    scan_avx2(base, buf, state, eof, out)
+}
+
+#[cfg(target_arch = "x86_64")]
+unsafe fn scan_avx512_inner(
+    base: ByteOffset,
+    buf: &[u8],
+    state: ScanState,
+    eof: bool,
+    out: &mut Vec<LineSpan>,
+) -> ScanState {
+    let mut start = line_start_of(base, state);
+    let mut offset = 0;
+    for block in buf.chunks_exact(64) {
+        let mut mask: u64;
+        // MSRV 1.85 尚无稳定的 AVX-512 intrinsics。内存操作数只读当前完整块。
+        core::arch::asm!(
+            "vpbroadcastb zmm0, {lf:e}",
+            "vpcmpeqb k1, zmm0, zmmword ptr [{ptr}]",
+            "kmovq {mask}, k1",
+            lf = in(reg) 10u32,
+            ptr = in(reg) block.as_ptr(),
+            mask = lateout(reg) mask,
+            out("zmm0") _, out("k1") _,
+            options(readonly, nostack, preserves_flags),
+        );
+        while mask != 0 {
+            let i = offset + mask.trailing_zeros() as usize;
+            // SAFETY: i 指向当前块内与 LF 相等的字节。
+            feed(out, &mut start, base, i, buf, state.prev_was_cr);
+            mask &= mask - 1;
+        }
+        offset += block.len();
+    }
+    scan_idx_range(buf, base, offset, buf.len(), state.prev_was_cr, &mut start, out);
+    finish(base, buf, start, state.prev_was_cr, eof, out)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn scan_wide_when_large(
+    base: ByteOffset,
+    buf: &[u8],
+    state: ScanState,
+    eof: bool,
+    out: &mut Vec<LineSpan>,
+) -> ScanState {
+    if buf.len() >= WIDE_SCAN_MIN_BYTES {
+        // SAFETY: selected() 已检查 AVX-512BW。
+        unsafe { scan_avx512_inner(base, buf, state, eof, out) }
+    } else {
+        scan_avx2_nocheck(base, buf, state, eof, out)
+    }
+}
+
+fn selected() -> ScanFn {
+    #[cfg(target_arch = "x86_64")]
+    if avx2_detected() {
+        if std::is_x86_feature_detected!("avx512bw") {
+            return scan_wide_when_large;
+        }
+        return scan_avx2_nocheck;
+    }
+    scan_scalar
 }
 
 pub fn scan_dispatch(
@@ -305,7 +353,7 @@ pub fn scan_dispatch(
     out: &mut Vec<LineSpan>,
 ) -> ScanState {
     static CHOSEN: OnceLock<ScanFn> = OnceLock::new();
-    let f = CHOSEN.get_or_init(|| selected(avx2_detected()));
+    let f = CHOSEN.get_or_init(selected);
     f(base, buf, state, eof, out)
 }
 
@@ -316,13 +364,7 @@ pub fn scan_dispatch_detect_every_call(
     eof: bool,
     out: &mut Vec<LineSpan>,
 ) -> ScanState {
-    // 每次都做运行时检测。black_box 防止选定路径不消费标志时把检测删掉。
-    let avx2 = std::hint::black_box(avx2_detected());
-    if avx2 {
-        selected(true)(base, buf, state, eof, out)
-    } else {
-        selected(false)(base, buf, state, eof, out)
-    }
+    std::hint::black_box(selected())(base, buf, state, eof, out)
 }
 
 #[cfg(test)]

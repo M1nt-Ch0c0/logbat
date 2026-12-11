@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">
+<properties>
+<entry key="0_PID_TOK_IDX">0</entry>
+<entry key="0_SAMPLE_TEXT">12;INFO;ready</entry>
+<entry key="0_LEVEL_NTH">1</entry>
+<entry key="0_LEVEL_3">INFO</entry>
+<entry key="0_LEVEL_5">ERROR</entry>
+<entry key="0_SEPARATOR">;</entry>
+<entry key="0_TOKEN_NAME_0">PID</entry>
+<entry key="0_LOG_NTH">2</entry>
+<entry key="0_TOKEN_NTH_0">0</entry>
+<entry key="0_NAME">示例分号</entry>
+<entry key="0_TOKEN_COUNT">3</entry>
+<entry key="0_COLUMN_NAMES">PID,0,60|级别,1,70|正文,2,-1</entry>
+<entry key="0_TOKEN_SAVE_FILTER_0">true</entry>
+<entry key="FORMAT_VERSION">1</entry>
+</properties>

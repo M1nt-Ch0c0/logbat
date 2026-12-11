@@ -15,6 +15,7 @@ members = [
     "crates/logbat-session",
     "crates/logbat-ingest",
     "crates/logbat-format",
+    "crates/logbat-field-store",
     "crates/logbat-view",
 ]
 

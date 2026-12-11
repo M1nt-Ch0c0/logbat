@@ -1,6 +1,6 @@
 //! 独立 oracle。期望由这里的双层循环产生，不调用 `find_baseline`。
 
-use logbat_match::{find_baseline, find_chosen, find_memmem, find_specialized};
+use logbat_match::{find_baseline, find_chosen, find_memmem, find_specialized, LiteralMatcher};
 use logbat_types::{
     match_cases, ByteOffset, ByteSpan, Error, FindFn, XorShift64, SEED_DIFF,
 };
@@ -51,6 +51,7 @@ fn oracle(
 
 fn assert_same(ctx: &str, base: ByteOffset, hay: &[u8], needle: &[u8], fold: bool) {
     let expect = oracle(base, hay, needle, fold).unwrap_or_else(|e| panic!("{ctx}: oracle {e}"));
+    assert_eq!(LiteralMatcher::new(needle, fold).unwrap().is_match(hay), !expect.is_empty(), "{ctx}");
     for (name, f) in FNS {
         let mut got = Vec::new();
         let res = f(base, hay, needle, fold, &mut got);
@@ -293,5 +294,17 @@ fn dense_aa_over_1mib_both_folds() {
         assert_same("dense-aa", 12345, &hay, b"aa", fold);
         assert_same("dense-a", 12345, &hay, b"a", fold);
         assert_same("dense-A", 12345, &hay, b"A", fold);
+    }
+}
+
+
+#[test]
+fn validates_absolute_end_before_reporting_hits() {
+    for (name, find) in FNS {
+        let mut hits = vec![ByteSpan::new(0, 1)];
+        assert!(matches!(find(u64::MAX - 1, b"aa", b"a", false, &mut hits), Err(Error::OutOfRange { .. })), "{name}");
+        assert_eq!(hits, [ByteSpan::new(0, 1)]);
+        find(u64::MAX - 1, b"a", b"a", false, &mut hits).unwrap();
+        assert_eq!(hits[1], ByteSpan::new(u64::MAX - 1, u64::MAX));
     }
 }

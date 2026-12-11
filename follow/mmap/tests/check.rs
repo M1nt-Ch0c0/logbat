@@ -43,3 +43,31 @@ fn line_longer_than_window_stays_inside_budget() {
     let tail = store.line_at_offset(200_001).expect("tail byte");
     assert_eq!(tail, 1);
 }
+
+#[test]
+fn subpage_budget_crosses_windows_and_poll_boundaries() {
+    use std::io::Write;
+
+    let dir = scratch("subpage");
+    std::fs::create_dir_all(&dir).unwrap();
+    for limit in [0, 17] {
+        let path = dir.join("input.log");
+        let first = vec![b'x'; 5000];
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(&first).unwrap();
+        file.write_all(b"\r").unwrap();
+
+        let budget = Budget { payload_limit: limit };
+        let mut store = MmapStore::open(&path, budget).unwrap();
+        assert_eq!(store.raw_lines(), 1);
+        assert!(store.resident_payload() <= limit);
+        file.write_all(b"\ntail").unwrap();
+        assert_eq!(store.poll().unwrap(), 2);
+        let mut line = Vec::new();
+        store.copy_line(0, &mut line).unwrap();
+        assert_eq!(line, first);
+        store.copy_line(1, &mut line).unwrap();
+        assert_eq!(line, b"tail");
+        assert!(store.resident_payload() <= limit);
+    }
+}

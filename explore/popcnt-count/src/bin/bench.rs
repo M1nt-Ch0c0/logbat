@@ -21,10 +21,6 @@ fn main() {
         std::arch::is_x86_feature_detected!("popcnt"),
         "POPCNT required"
     );
-    assert!(
-        !std::arch::is_x86_feature_detected!("avx512f"),
-        "AVX-512 is forbidden on this station"
-    );
     let machine = Machine::current();
     let flags = machine.rustflags.to_ascii_lowercase();
     assert!(

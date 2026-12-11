@@ -7,6 +7,7 @@
 //! 空 needle 返回 [`Error::EmptyNeedle`]，不追加。
 
 mod baseline;
+mod literal;
 mod memmem_find;
 mod specialized;
 mod util;
@@ -14,6 +15,7 @@ mod util;
 use logbat_types::{ByteOffset, ByteSpan, Error};
 
 pub use baseline::find_baseline;
+pub use literal::LiteralMatcher;
 pub use memmem_find::find_memmem;
 pub use specialized::find_specialized;
 

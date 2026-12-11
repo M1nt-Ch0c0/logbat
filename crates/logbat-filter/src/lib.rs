@@ -9,7 +9,7 @@ mod bitmap;
 mod scan;
 mod sorted;
 
-pub use bitmap::BitmapCandidates;
+pub use bitmap::{popcount_words, popcount_words_avx512, popcount_words_narrow, BitmapCandidates};
 pub use scan::ScanCandidates;
 pub use sorted::SortedCandidates;
 

@@ -284,21 +284,24 @@ impl MmapStore {
         let mut pos = self.indexed_len;
         let mut tmp = Vec::new();
         let mut spans = Vec::new();
+        let mut read_buf = Vec::new();
         while pos < new_len {
-            let aligned = pos - pos % self.page;
-            self.remap(aligned, new_len)?;
-            let chunk_end = self.win.as_ref().map(|win| win.end).unwrap_or(pos);
-            if chunk_end <= pos {
-                return Err(FollowError::Io("map window made no progress".into()));
-            }
             spans.clear();
-            {
-                let win = self.win.as_ref().expect("remap just installed a window");
-                let s = (pos - win.start) as usize;
-                let e = (chunk_end - win.start) as usize;
-                // eof=false：尾巴留在 ScanState 里，下次 poll 才能和新增字节拼成一行。
-                state = scan_memchr(pos, &win.map[s..e], state, false, &mut spans);
-            }
+            let chunk_end;
+            let chunk = if self.window_cap < self.page {
+                // A page-aligned mapping shorter than a page leaves gaps between windows.
+                chunk_end = pos + (new_len - pos).min(self.page);
+                read_buf.clear();
+                pread_into(&self.file, pos, chunk_end, &mut read_buf)?;
+                &read_buf[..]
+            } else {
+                let aligned = pos - pos % self.page;
+                self.remap(aligned, new_len)?;
+                let win = self.win.as_ref().expect("nonempty mapped window");
+                chunk_end = win.end;
+                &win.map[(pos - win.start) as usize..]
+            };
+            state = scan_memchr(pos, chunk, state, false, &mut spans);
             for span in spans.drain(..) {
                 let level = self.parse_level(span.content.start, span.content.end, &mut tmp)?;
                 self.starts.push(span.content.start);
@@ -315,9 +318,6 @@ impl MmapStore {
 
 impl FollowStore for MmapStore {
     fn open(path: &Path, budget: Budget) -> Result<Self, FollowError> {
-        if budget.payload_limit == 0 {
-            return Err(FollowError::Io("payload_limit is 0".into()));
-        }
         let file = File::open(path).map_err(|err| FollowError::Io(err.to_string()))?;
         let len = file
             .metadata()
@@ -377,6 +377,7 @@ impl FollowStore for MmapStore {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, FollowError> {
+        spec.validate().map_err(FollowError::Log)?;
         let include_empty = spec.include.is_empty();
         let exclude_empty = spec.exclude.is_empty();
         let n = self.raw_lines_count();

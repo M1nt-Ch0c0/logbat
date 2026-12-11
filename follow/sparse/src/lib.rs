@@ -6,7 +6,7 @@
 //!
 //! 尾部最近一块钉在内存里。`poll` 只把新字节接进这块；超出块预算就在行界上
 //! 切开，旧块留给磁盘。半行和跨块的 CR+LF 交给 `scan_scalar` 的 [`ScanState`]。
-//! 级别列和过滤结果不算进 `resident_payload`，锚点表才算 `index_bytes`。
+//! 级别列和过滤结果不算进 `resident_payload`，它们与锚点表一起计入 `index_bytes`。
 
 use std::fs::File;
 use std::io::ErrorKind;
@@ -623,10 +623,13 @@ impl FollowStoreTrait for FollowStore {
     }
 
     fn index_bytes(&self) -> u64 {
-        self.anchors.len() as u64 * std::mem::size_of::<Anchor>() as u64
+        (std::mem::size_of_val(self.anchors.as_slice())
+            + self.levels.len()
+            + std::mem::size_of_val(self.kept.as_slice())) as u64
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, FollowError> {
+        spec.validate().map_err(FollowError::Log)?;
         self.refilter(spec)?;
         debug_assert!(self.resident_bytes() <= self.payload_limit);
         Ok(self.kept.len() as u64)

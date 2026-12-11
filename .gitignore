@@ -3,3 +3,8 @@ target
 *.pdb
 *.exe
 .worktrees
+
+__pycache__/
+/build/
+/dist/
+/Logbat.spec

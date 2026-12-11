@@ -13,3 +13,7 @@ regex = "1"
 [[bench]]
 name = "filter"
 harness = false
+
+[[bench]]
+name = "popcount"
+harness = false

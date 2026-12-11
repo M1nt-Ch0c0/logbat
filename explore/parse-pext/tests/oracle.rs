@@ -370,10 +370,3 @@ fn asm_matches_intrinsic_on_normative_cases() {
         );
     }
 }
-
-#[test]
-fn this_cpu_has_bmi2_and_avx2_but_not_avx512() {
-    assert!(std::is_x86_feature_detected!("bmi2"));
-    assert!(std::is_x86_feature_detected!("avx2"));
-    assert!(!std::is_x86_feature_detected!("avx512f"));
-}

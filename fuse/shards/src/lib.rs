@@ -9,11 +9,10 @@ use std::thread;
 
 use logbat_backend::FilterSpec;
 use logbat_fuse::{Budget, FuseError, FuseLine, FusedStore};
-use logbat_match::find_baseline;
+use logbat_match::LiteralMatcher;
 use logbat_parse::parse_baseline;
 use logbat_scan::scan_memchr;
-use logbat_types::{line_kept, ByteSpan, Error, Level, LevelFilter, ScanState};
-use memchr::memmem::Finder;
+use logbat_types::{line_kept, Error, Level, LevelFilter, ScanState};
 use regex::bytes::Regex;
 use regex::bytes::RegexBuilder;
 use regex_syntax::hir::{Hir, HirKind};
@@ -146,14 +145,7 @@ impl FusedStore for Shards {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, FuseError> {
-        if spec
-            .include
-            .iter()
-            .chain(spec.exclude.iter())
-            .any(|n| n.is_empty())
-        {
-            return Err(FuseError::Log(Error::EmptyNeedle));
-        }
+        spec.validate().map_err(FuseError::Log)?;
         self.cond = Cond::Literal {
             level: spec.level,
             include: spec.include.iter().map(|n| n.to_vec()).collect(),
@@ -185,10 +177,14 @@ impl FusedStore for Shards {
         out: &mut Vec<FuseLine>,
     ) -> Result<(), FuseError> {
         out.clear();
-        if count == 0 || kept_start >= self.kept.len() as u64 {
-            return Ok(());
+        let len = self.kept.len() as u64;
+        if kept_start > len {
+            return Err(FuseError::Log(Error::OutOfRange {
+                requested: kept_start,
+                len,
+            }));
         }
-        let end = (kept_start + u64::from(count)).min(self.kept.len() as u64);
+        let end = kept_start + (len - kept_start).min(u64::from(count));
         out.reserve((end - kept_start) as usize);
         for kept_index in kept_start..end {
             let raw_line = self.kept[kept_index as usize];
@@ -512,9 +508,7 @@ fn filter_range(
     window: u64,
 ) -> Result<Vec<u64>, FuseError> {
     let mut kept = Vec::new();
-    let mut hits = Vec::new();
-    let (include_finders, exclude_finders, pre_finders, exact_finders) =
-        build_finders(cond);
+    let matcher = TextMatcher::new(cond)?;
     let mut i = lo;
     while i < hi {
         let origin = starts[i as usize];
@@ -542,16 +536,7 @@ fn filter_range(
             let a = (cs - origin) as usize;
             let b = (ce - origin) as usize;
             let text = &buf[a..b];
-            if keep_text(
-                cond,
-                level_b,
-                text,
-                &include_finders,
-                &exclude_finders,
-                &pre_finders,
-                &exact_finders,
-                &mut hits,
-            ) {
+            if matcher.matches(text) {
                 kept.push(line);
             }
         }
@@ -570,126 +555,61 @@ fn level_passes(cond: &Cond, level_b: u8) -> bool {
     }
 }
 
-fn keep_text(
-    cond: &Cond,
-    level_b: u8,
-    text: &[u8],
-    include_finders: &[Finder<'_>],
-    exclude_finders: &[Finder<'_>],
-    pre_finders: &[Finder<'_>],
-    exact_finders: &[Finder<'_>],
-    hits: &mut Vec<ByteSpan>,
-) -> bool {
-    let level = decode(level_b);
-    match cond {
-        Cond::None => false,
-        Cond::Literal {
-            level: filt,
-            include,
-            exclude,
-            fold,
-        } => {
-            // 不折叠时 memmem 的「是否出现」与 find_baseline 相同；折叠只能走 find_baseline。
-            let include_hit = if include.is_empty() {
-                false
-            } else if *fold {
-                include.iter().any(|n| folded_hit(text, n, hits))
-            } else {
-                include_finders.iter().any(|f| f.find(text).is_some())
-            };
-            let exclude_hit = if *fold {
-                exclude.iter().any(|n| folded_hit(text, n, hits))
-            } else {
-                exclude_finders.iter().any(|f| f.find(text).is_some())
-            };
-            line_kept(
-                level,
-                include.is_empty(),
-                include_hit,
-                exclude_hit,
-                *filt,
-            )
-        }
-        Cond::Regex { level: filt, plan } => {
-            if !line_kept(level, true, false, false, *filt) {
-                return false;
-            }
-            match plan {
-                Plan::Exact(_) => exact_finders.iter().any(|f| f.find(text).is_some()),
-                Plan::Pre { needles, fold, re } => {
-                    let ok = if *fold {
-                        needles.iter().all(|n| folded_hit(text, n, hits))
-                    } else {
-                        pre_finders.iter().all(|f| f.find(text).is_some())
-                    };
-                    ok && re.is_match(text)
-                }
-                Plan::Scan(re) => re.is_match(text),
-            }
-        }
-    }
+/// 每片只编译一次字面量。级别已由调用方筛过。
+enum TextMatcher<'a> {
+    None,
+    Literal {
+        include: Vec<LiteralMatcher<'a>>,
+        exclude: Vec<LiteralMatcher<'a>>,
+    },
+    Exact(Vec<LiteralMatcher<'a>>),
+    Regex {
+        required: Vec<LiteralMatcher<'a>>,
+        regex: &'a Regex,
+    },
 }
 
-fn folded_hit(hay: &[u8], needle: &[u8], hits: &mut Vec<ByteSpan>) -> bool {
-    if needle.is_empty() || hay.len() < needle.len() {
-        return false;
-    }
-    let b0 = needle[0];
-    let maybe = if b0.is_ascii_alphabetic() {
-        memchr::memchr2(b0, b0 ^ 0x20, hay).is_some()
-    } else {
-        memchr::memchr(b0, hay).is_some()
-    };
-    if !maybe {
-        return false;
-    }
-    hits.clear();
-    find_baseline(0, hay, needle, true, hits).is_ok() && !hits.is_empty()
-}
+impl<'a> TextMatcher<'a> {
+    fn new(cond: &'a Cond) -> Result<Self, FuseError> {
+        fn compile(needles: &[Vec<u8>], fold: bool) -> Result<Vec<LiteralMatcher<'_>>, FuseError> {
+            needles
+                .iter()
+                .map(|n| LiteralMatcher::new(n, fold).map_err(FuseError::Log))
+                .collect()
+        }
 
-fn build_finders(
-    cond: &Cond,
-) -> (
-    Vec<Finder<'_>>,
-    Vec<Finder<'_>>,
-    Vec<Finder<'_>>,
-    Vec<Finder<'_>>,
-) {
-    match cond {
-        Cond::Literal {
-            include,
-            exclude,
-            fold: false,
-            ..
-        } => (
-            include.iter().map(|n| Finder::new(n)).collect(),
-            exclude.iter().map(|n| Finder::new(n)).collect(),
-            Vec::new(),
-            Vec::new(),
-        ),
-        Cond::Regex {
-            plan: Plan::Pre {
-                needles,
-                fold: false,
-                ..
+        Ok(match cond {
+            Cond::None => Self::None,
+            Cond::Literal { include, exclude, fold, .. } => Self::Literal {
+                include: compile(include, *fold)?,
+                exclude: compile(exclude, *fold)?,
             },
-            ..
-        } => (
-            Vec::new(),
-            Vec::new(),
-            needles.iter().map(|n| Finder::new(n)).collect(),
-            Vec::new(),
-        ),
-        Cond::Regex {
-            plan: Plan::Exact(needles),
-            ..
-        } => (
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            needles.iter().map(|n| Finder::new(n)).collect(),
-        ),
-        _ => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+            Cond::Regex { plan, .. } => match plan {
+                Plan::Exact(needles) => Self::Exact(compile(needles, false)?),
+                Plan::Pre { needles, fold, re } => Self::Regex {
+                    required: compile(needles, *fold)?,
+                    regex: re,
+                },
+                Plan::Scan(re) => Self::Regex {
+                    required: Vec::new(),
+                    regex: re,
+                },
+            },
+        })
+    }
+
+    fn matches(&self, text: &[u8]) -> bool {
+        match self {
+            Self::None => false,
+            Self::Literal { include, exclude } => {
+                (include.is_empty() || include.iter().any(|n| n.is_match(text)))
+                    && !exclude.iter().any(|n| n.is_match(text))
+            }
+            Self::Exact(needles) => needles.iter().any(|n| n.is_match(text)),
+            Self::Regex { required, regex } => {
+                required.iter().all(|n| n.is_match(text)) && regex.is_match(text)
+            }
+        }
     }
 }
 
@@ -924,19 +844,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exact_memmem_matches_find_baseline() {
+    fn literal_matcher_matches_find_baseline() {
         let samples: [&[u8]; 4] = [b"Caught alpha", b"nope", b"aaa", b"startxstart"];
         let needles: [&[u8]; 3] = [b"Caught", b"a", b"start"];
         let mut hits = Vec::new();
         for hay in samples {
             for needle in needles {
-                hits.clear();
-                find_baseline(0, hay, needle, false, &mut hits).unwrap();
-                assert_eq!(
-                    Finder::new(needle).find(hay).is_some(),
-                    !hits.is_empty(),
-                    "memmem diverged"
-                );
+                for fold in [false, true] {
+                    hits.clear();
+                    logbat_match::find_baseline(0, hay, needle, fold, &mut hits).unwrap();
+                    let matcher = LiteralMatcher::new(needle, fold).unwrap();
+                    assert_eq!(matcher.is_match(hay), !hits.is_empty());
+                }
             }
         }
     }

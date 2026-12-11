@@ -103,6 +103,7 @@ impl LogStore for SerialStore {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, Error> {
+        spec.validate()?;
         self.kept.clear();
         let n = self.index.line_count();
         let include_empty = spec.include.is_empty();

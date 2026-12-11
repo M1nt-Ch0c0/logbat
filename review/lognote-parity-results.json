@@ -1,0 +1,450 @@
+{
+  "date_asia_shanghai": "2026-12-11",
+  "reference": {
+    "url": "https://github.com/cdcsgit/lognote/releases/tag/1.2",
+    "tag": "1.2",
+    "release_published_utc": "2025-07-20T08:39:51Z",
+    "asset": "LogNote-1.2-fix_issue_26.zip",
+    "asset_sha256": "6e724fff87767b4f613aea6fca7757fdd85e5503799352474457ca5ecbff7d98",
+    "tested_jar_sha256": "35f6ef054ef4e3b2546c8a01deb0dc81e31b0e7f77cf5ab4280758e9078bc4ff",
+    "upstream_source_at_issue_26_fix": "81908c2446d11ccbac9fc462bb14868f24c1f65d"
+  },
+  "execution": {
+    "os": "Linux x86-64",
+    "lognote": "发布版 JAR，Xvfb，两个真实表格模型，等待筛选结果发布。",
+    "logbat": "本轮工作区的 logbat_session::backend::Backend 公共 API。",
+    "logbat_source_sha256": {
+      "crates/logbat-session/src/backend/version.rs": "ab2d10081c1a61fdee715216c341ed63b6cf7d02b9387997c678d7e073ba03b0",
+      "crates/logbat-session/src/backend/view_file.rs": "744dd2f53ae733fc5be44eb557b366e7ec9fe6275425434e3abe9b0559a74711",
+      "crates/logbat-session/src/backend/jobs.rs": "b7a324dcb3df2296175da43a3504b729997acf2134690fab27c1ab02c91df35a",
+      "crates/logbat-session/src/backend/live.rs": "e5a53ed5987e7a6dbf00436b7827ee4233cca1f53e3ca2e7e5a96445cdf09fd3",
+      "crates/logbat-session/src/backend/settings.rs": "f99fdad41e789370ae41ae58d8e4b7886e3fbb82e9a6ba172b94fe39b4c7150d",
+      "crates/logbat-view/src/lib.rs": "897da4a2e632b24de2b0b6cb3ef182bde7ec0fc6355fe7e56fb128adeef6bfca",
+      "crates/logbat-format/src/lib.rs": "9a370a96e270458323e6edab11ef7a70f92541c1a68dcde79ea065d37fc51634"
+    },
+    "regression": {
+      "command": "cargo test -p logbat-session --locked --offline",
+      "passed": 26,
+      "failed": 0,
+      "ignored": 1,
+      "ignored_case": "超过 4 GiB 的文件"
+    },
+    "scope": "文件与命令模型。Android 使用模拟 adb。此轮未测窗口绘制、真实设备或两种原生桌面。"
+  },
+  "fixture": {
+    "encoding": "UTF-8",
+    "line_ending": "LF，最后一行也带 LF",
+    "row_id_base": 0,
+    "case_log_sha256": "819927cf02a099b85bdc5d53f4c89ccf4b0ae53af3fe8c7c55eb0d1b64c8fdf3",
+    "case_lines": [
+      "01-02 10:00:00.000  101  11 I Net   : timeout reach",
+      "01-02 10:00:01.000  102  12 W Disk  : timeout ignore",
+      "01-02 10:00:02.000  103  13 D SoloTag  : idle",
+      "01-02 10:00:03.000  104  14 E Net   : panic code42",
+      "01-02 10:00:04.000  105  15 I Pipe  : alpha|beta Straße",
+      "broken row"
+    ],
+    "append_text": "new-line\n",
+    "bare_cr_text": "left\rright\n"
+  },
+  "queries": [
+    {
+      "name": "all",
+      "input": "所有行",
+      "lognote_columns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "lognote_whole": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "logbat": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "word",
+      "input": "正文框 timeout",
+      "lognote_columns": [
+        0,
+        1
+      ],
+      "lognote_whole": [
+        0,
+        1
+      ],
+      "logbat": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "severity",
+      "input": "最低级别 W",
+      "lognote_columns": [
+        1,
+        3,
+        5
+      ],
+      "lognote_whole": [
+        1,
+        3,
+        5
+      ],
+      "logbat": [
+        1,
+        3,
+        5
+      ]
+    },
+    {
+      "name": "tag_positive",
+      "input": "Tag 框 Net",
+      "lognote_columns": [
+        0,
+        3
+      ],
+      "lognote_whole": [
+        0,
+        3
+      ],
+      "logbat": [
+        0,
+        3
+      ]
+    },
+    {
+      "name": "inline_exclude",
+      "input": "正文框 timeout|-ignore",
+      "lognote_columns": [
+        0
+      ],
+      "lognote_whole": [
+        0
+      ],
+      "logbat": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "tag_exclude",
+      "input": "Tag 框 -Disk",
+      "lognote_columns": [
+        0,
+        2,
+        3,
+        4,
+        5
+      ],
+      "lognote_whole": [
+        0,
+        2,
+        3,
+        4,
+        5
+      ],
+      "logbat": []
+    },
+    {
+      "name": "color_term",
+      "input": "正文框 #1timeout",
+      "lognote_columns": [
+        0,
+        1
+      ],
+      "lognote_whole": [
+        0,
+        1
+      ],
+      "logbat": []
+    },
+    {
+      "name": "tag_via_show",
+      "input": "正文框 SoloTag，正文中无此词，标签中有",
+      "lognote_columns": [],
+      "lognote_whole": [
+        2
+      ],
+      "logbat": [
+        2
+      ]
+    },
+    {
+      "name": "unicode_nocase",
+      "input": "正文框 STRASSE，大小写不敏感",
+      "lognote_columns": [
+        4
+      ],
+      "lognote_whole": [
+        4
+      ],
+      "logbat": []
+    },
+    {
+      "name": "lookbehind",
+      "input": "正文框 (?<=code)42",
+      "lognote_columns": [
+        3
+      ],
+      "lognote_whole": [
+        3
+      ],
+      "logbat": {
+        "error": "Error::Invalid"
+      }
+    },
+    {
+      "name": "marked_and_filtered",
+      "input": "给行 2 加书签后筛选 timeout",
+      "lognote_columns": [
+        0,
+        1,
+        2
+      ],
+      "lognote_whole": [
+        0,
+        1,
+        2
+      ],
+      "logbat": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "only_marks_and_filter",
+      "input": "保留上述条件并开启仅书签",
+      "lognote_columns": [
+        2
+      ],
+      "lognote_whole": [
+        2
+      ],
+      "logbat": []
+    }
+  ],
+  "separate_show_hide": {
+    "logbat_input": {
+      "show": "timeout",
+      "hide": "ignore"
+    },
+    "logbat_rows": [
+      0
+    ]
+  },
+  "find": {
+    "active_filter": "timeout",
+    "needle": "idle",
+    "bookmarks": [],
+    "lognote_full_target_original_row": 2,
+    "lognote_whole_mode_full_target_original_row": 2,
+    "logbat_public_find_next_in_current_view": "None"
+  },
+  "exports": {
+    "full_first_line": {
+      "lognote_columns": "timeout reach",
+      "lognote_whole": "01-02 10:00:00.000  101  11 I Net   : timeout reach",
+      "logbat": "01-02 10:00:00.000  101  11 I Net   : timeout reach"
+    },
+    "filtered_lines": {
+      "lognote_columns": [
+        "timeout reach",
+        "timeout ignore"
+      ],
+      "lognote_whole": [
+        "01-02 10:00:00.000  101  11 I Net   : timeout reach",
+        "01-02 10:00:01.000  102  12 W Disk  : timeout ignore"
+      ],
+      "logbat": [
+        "01-02 10:00:00.000  101  11 I Net   : timeout reach",
+        "01-02 10:00:01.000  102  12 W Disk  : timeout ignore"
+      ]
+    }
+  },
+  "columns_for_broken_row": {
+    "lognote_columns": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "broken row"
+    ],
+    "logbat": [
+      "broken",
+      "row"
+    ]
+  },
+  "recent_view": {
+    "file": "lognote_recents.xml",
+    "saved_path": "case.log（实验中的绝对路径）",
+    "saved_show": "timeout",
+    "saved_bookmarks": [
+      2
+    ],
+    "lognote_read": {
+      "show": "timeout",
+      "bookmarks": [
+        2
+      ]
+    },
+    "logbat_load_view_of_release_xml": "Error::Invalid",
+    "logbat_own_json_as_control": "0,1;unresolved=0",
+    "control_note": "JSON 对照实验保存时已清除书签。沿用 timeout，返回 0、1。"
+  },
+  "append": {
+    "total_rows": {
+      "lognote_columns": 8,
+      "lognote_whole": 8,
+      "logbat": 7
+    },
+    "row_6_log_column_or_raw_line": {
+      "lognote_columns": "LogNote - APPEND LOG : [dir]/append.log",
+      "lognote_whole": "LogNote - APPEND LOG : [dir]/append.log",
+      "logbat": "new-line"
+    }
+  },
+  "bare_cr_physical_row_count": {
+    "lognote_columns": 2,
+    "lognote_whole": 2,
+    "logbat": 1
+  },
+  "triggers": {
+    "patterns": [
+      "fault[0-9]+",
+      "same event",
+      "same event"
+    ],
+    "lines": [
+      "FAULT42",
+      "same event"
+    ],
+    "lognote_first_rule_setting": "Once",
+    "lognote_regex_match": "FAULT42",
+    "lognote_first_rule_after_matching": "STOPPED",
+    "logbat_first_rule": "no job",
+    "overlap_run_or_job_count": {
+      "lognote": [
+        1,
+        0
+      ],
+      "logbat": [
+        1,
+        1
+      ]
+    }
+  },
+  "adb": {
+    "device_fixture": {
+      "serial": "fixture-01",
+      "pid": 101,
+      "process_and_package": "com.example.audit",
+      "uid": 10123
+    },
+    "lognote": {
+      "devices": "fixture-01",
+      "process_name": "com.example.audit",
+      "uid_flag": "--uid=10123",
+      "captured": "01-02 10:00:00.000  101  11 I Net   : timeout reach"
+    },
+    "lognote_invocations": [
+      [
+        "devices"
+      ],
+      [
+        "devices"
+      ],
+      [
+        "-s",
+        "fixture-01",
+        "shell",
+        "ps"
+      ],
+      [
+        "-s",
+        "fixture-01",
+        "shell",
+        "cmd",
+        "package",
+        "list",
+        "packages",
+        "-U"
+      ],
+      [
+        "-s",
+        "fixture-01",
+        "logcat",
+        "-v",
+        "threadtime",
+        "--uid=10123"
+      ]
+    ],
+    "logbat": {
+      "devices": "fixture-01",
+      "captured": "01-02 10:00:00.000  101  11 I Net   : timeout reach",
+      "process_name": "(none)",
+      "package_hits_before_map": "0",
+      "package_hits_after_map": "1",
+      "process_after_map": "com.example.audit",
+      "source_state": "Exited(Some(0))"
+    },
+    "logbat_invocations": [
+      [
+        "devices"
+      ],
+      [
+        "-s",
+        "fixture-01",
+        "logcat",
+        "-v",
+        "threadtime"
+      ]
+    ]
+  },
+  "split_capture": {
+    "scrollback": 2,
+    "split_enabled": true,
+    "input_lines": [
+      "one",
+      "two",
+      "three"
+    ],
+    "lognote_files_after_stop": [
+      [
+        "one",
+        "two"
+      ],
+      [
+        "three"
+      ]
+    ],
+    "logbat_files_after_two_lines": [],
+    "logbat_files_after_three_lines": [
+      [
+        "one"
+      ]
+    ],
+    "logbat_command_recheck": {
+      "source_state": "Exited(Some(0))",
+      "retained_at_eof": ["two", "three"],
+      "disk_at_eof": [["one"]],
+      "disk_after_session_drop": [["one"]]
+    }
+  }
+}

@@ -73,6 +73,7 @@ impl FollowStore for Reread {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, FollowError> {
+        spec.validate().map_err(FollowError::Log)?;
         let bytes = fs::read(&self.path).map_err(|e| FollowError::Io(e.to_string()))?;
         let oracle = recompute(&bytes, spec);
         self.spans = oracle.raw.iter().map(|line| line.span).collect();

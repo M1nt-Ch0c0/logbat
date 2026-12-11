@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>logbat · 桌面端 UX 设计报告</title>
+<style>
+:root{--paper:#faf9f5;--ink:#172b2a;--muted:#4c605d;--teal:#0e655b;--mint:#e0eee6;--rule:#c4d0c9;--night:#152c2a;--night2:#213a37;--ice:#e6f3eb;--signal:#f3dc92;--amber:#704b0f;--wash:#f4ebcf;--mono:"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace;--ui:Inter,"PingFang SC","Microsoft YaHei UI","Noto Sans CJK SC",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#e2e8e3;color:var(--ink);font:15px/1.58 var(--ui)}a{color:var(--teal);text-underline-offset:3px}b,strong{font-weight:700}button{font:inherit}button:focus-visible,a:focus-visible{outline:3px solid #dd9b19;outline-offset:2px}h1,h2,h3,p,figure{margin:0}h1,h2,h3{line-height:1.24}h1{font-size:48px;letter-spacing:-1.6px}h2{font-size:36px;letter-spacing:-1.1px}h3{font-size:19px;margin-bottom:8px}p+p{margin-top:7px}code,.num,.en{font-family:var(--mono)}code{font-size:.94em;overflow-wrap:anywhere}.nav{max-width:1120px;margin:14px auto;display:flex;align-items:center;justify-content:space-between;padding:0 8px;gap:14px;font-size:13px}.nav-links{display:flex;gap:15px;flex-wrap:wrap}.nav a{text-decoration:none}.nav button{border:1px solid var(--rule);border-radius:6px;background:var(--paper);padding:5px 12px;cursor:pointer;color:var(--ink)}.sheet{width:min(1120px,100%);min-height:790px;margin:16px auto 28px;padding:30px 44px 22px;background:var(--paper);display:flex;flex-direction:column;box-shadow:0 4px 20px #1b312814;scroll-margin-top:12px}.mast,.foot{display:flex;align-items:center;justify-content:space-between;gap:12px}.mast{color:var(--muted);font-size:12px;border-bottom:1px solid var(--rule);padding-bottom:11px;margin-bottom:19px}.brand{display:flex;align-items:center;gap:9px}.word{font:700 21px/1.1 var(--ui);letter-spacing:-.8px;color:var(--ink)}.mark{display:inline-block;width:20px;height:20px;border-radius:5px;background:linear-gradient(90deg,transparent 21%,#c7f3c6 21% 33%,transparent 33%) 0 50%/100% 40% no-repeat,linear-gradient(90deg,transparent 45%,#c7f3c6 45% 57%,transparent 57%) 0 50%/100% 68% no-repeat,linear-gradient(90deg,transparent 69%,#c7f3c6 69% 81%,transparent 81%) 0 50%/100% 30% no-repeat,#164d43}.date,.foot,.trace{font-size:12px;color:var(--muted)}.foot{margin-top:auto;padding-top:12px}.foot span:last-child{font-family:var(--mono)}.title{margin-bottom:17px}.title p{margin-top:7px;color:var(--muted);font-size:16px}.kicker{font:700 12px/1.3 var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--teal);margin-bottom:7px}.grid2,.grid3,.split{display:grid;gap:22px}.grid2{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:repeat(3,1fr)}.split{grid-template-columns:1.12fr 1fr}.sub{font-weight:700;color:var(--teal);font-size:14px;margin-bottom:4px}.compact{font-size:14px}.rule{border-top:2px solid var(--teal);padding-top:10px}.band{padding:12px 15px;background:var(--mint);border-left:4px solid var(--teal);font-size:14px}.warn{background:var(--wash);border-color:#99721e}.gap{margin-top:15px}.foot a,.trace a{color:inherit}.doc-table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.52}.doc-table th,.doc-table td{vertical-align:top;text-align:left;border-bottom:1px solid var(--rule);padding:8px 10px}.doc-table th{color:var(--teal);font-size:12px;background:#eaf0e9;font-weight:700}.doc-table th:first-child,.doc-table td:first-child{padding-left:11px}.doc-table td:first-child{font-weight:650}.doc-table .mono{font-family:var(--mono)}.headpair{display:flex;gap:20px;align-items:end;justify-content:space-between;margin-bottom:12px}.headpair p{color:var(--muted);font-size:14px}
+.app{color:var(--ice);background:var(--night);border:1px solid #28443e;border-radius:11px;overflow:hidden;font-size:13px;box-shadow:0 4px 10px #183b2b12}.bar,.querybar,.panetitle,.status,.democtl{display:flex;align-items:center;justify-content:space-between;gap:8px}.bar{padding:9px 17px;background:#213c37;border-bottom:1px solid #425b53}.app .word{color:#f3f6ee;font-size:17px}.app .mark{width:17px;height:17px}.bar .file{margin-left:7px;padding-left:14px;border-left:1px solid #6b8277;font-family:var(--mono);font-weight:700}.app-muted{color:#bdd0c6}.querybar{padding:8px 17px;background:#1b3430;justify-content:flex-start;flex-wrap:wrap}.query{display:inline-flex;align-items:center;gap:9px;padding:3px 10px;border:1px solid #5c7b70;border-radius:5px;background:#182c29}.query b{color:#ffdf93;font:600 14px var(--mono)}.toggle,.locate{color:#dff1e4;background:#29483f;border:1px solid #668b77;border-radius:5px;font-size:12px;padding:3px 9px;cursor:pointer}.toggle[aria-pressed=true]{background:#b5e3c6;color:#133327}.panes{display:grid;grid-template-columns:47% 53%}.pane{min-width:0}.pane+.pane{border-left:1px solid #49665b}.panetitle{padding:8px 15px;border-top:1px solid #324e46;border-bottom:1px solid #324e46}.panetitle small{color:#c5d9ce}.loglist{padding:4px 0 6px;min-height:151px}.row{display:grid;grid-template-columns:30px 23px 69px minmax(0,1fr);width:100%;align-items:baseline;text-align:left;padding:2px 12px;gap:4px;min-height:23px;color:#e0ebe4;background:transparent;border:0;border-left:3px solid transparent;font:13px/1.45 var(--mono)}button.row{cursor:pointer}.colheads{min-height:0;padding-top:5px;padding-bottom:4px;color:#bbcdc3;border-bottom:1px solid #345047;font:11px/1.35 var(--ui)}#full:focus-visible{outline:2px solid #f5d887;outline-offset:-2px}.row .n{color:#a5c1b5}.row .lv{font-size:11px;font-weight:bold}.i{color:#a4dfc4}.w{color:#ffdb95}.d{color:#b9caff}.e{color:#ffb5ab}.row .msg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row .tag{color:#c9dad1}.row[data-active=true]{background:#365349;border-left-color:#acdaba}.fullrow.is-anchor{background:#2d4740;border-left-color:#9cb8ac}.row mark{background:#e7ca7f;color:#17251e;border-radius:2px;padding:0 1px}.bm{font:600 10px var(--ui);color:#d9e9df;border:1px solid #6e897a;border-radius:3px;margin-left:6px;padding:0 3px}.status{padding:6px 15px;border-top:1px solid #456055;color:#c2d6c8;background:#1d3630;font-size:12px}.status .locate{color:#ecf7e8}.democaption{font-size:12px;color:var(--muted);margin:6px 1px 0}.app button:focus-visible{outline:2px solid #f5d887;outline-offset:-2px}.lead-cards{margin-top:18px}.lead-cards p{font-size:14px}.lead-cards h3{font-size:17px;margin:0 0 5px}.sample{font-family:var(--mono);font-size:13px;white-space:pre-wrap;margin:0;padding:12px 15px;background:#eaf0e9;border-left:3px solid #8ba899;color:#173a30}.flow{counter-reset:flow}.step{display:grid;grid-template-columns:27px 1fr;gap:9px;border-top:1px solid var(--rule);padding:10px 0}.step:before{counter-increment:flow;content:counter(flow);font:700 13px/23px var(--mono);width:23px;height:23px;background:var(--mint);color:var(--teal);border-radius:50%;text-align:center}.step b{display:block;margin-bottom:2px}.step p{font-size:14px;color:var(--muted)}.darkbox{background:var(--night);color:var(--ice);border-radius:9px;padding:15px 17px}.darkbox .sub{color:#a6dcc5}.strip{border-top:1px solid #46655a;padding:11px 0;display:flex;align-items:center;justify-content:space-between;gap:10px}.strip:last-child{padding-bottom:1px}.strip small{color:#c1d5cb}.pill{font-size:12px;padding:3px 9px;border-radius:4px;color:#1b3b30;background:#c3e6cd;font-weight:650;white-space:nowrap}.pill.gold{background:#ecd397;color:#392c11}.sample-dark{margin:8px 0;padding:9px 12px;color:#f4f5e8;background:#233e36;border-left:3px solid #c3e6cd;font-family:var(--mono);font-size:14px}.select{background:#c1dfef;color:#142e41;border-radius:2px}.meta{font:12px/1.6 var(--mono);color:var(--muted)}.darkbox .meta{color:#bcd2c6}.chunk{border-top:1px solid var(--rule);margin-top:13px;padding-top:11px}.statusline{margin:10px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.statusline span{padding:4px 10px;border:1px solid var(--rule);border-radius:5px;font-size:13px}.statusline i{font-style:normal;color:var(--teal)}.bulletrows p{padding:7px 0;border-bottom:1px solid var(--rule);margin:0}.vols{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:15px 0}.vol{border:1px solid #657c72;border-radius:5px;padding:9px 8px}.vol b,.vol small{display:block}.vol b{font:700 14px var(--mono);margin-bottom:6px}.vol small{color:#d2e0d5}.swatches{display:flex;gap:12px;flex-wrap:wrap}.sw{border:1px solid var(--rule);padding:10px 12px;border-radius:6px;flex:1;min-width:0}.sw b{display:block;font-size:15px}.sw small{color:inherit}.sw.dark{background:#152c2a;color:white}.seltag{background:#c1dfef;color:#142e41;padding:1px 4px}.hit{background:#f3dc92;color:#352b0c;padding:1px 4px}.letter{font:700 13px var(--mono);display:inline-block;width:22px;text-align:center}.light{background:#f6f7f2;color:#192e2b}.light .w{color:#795600}.light .e{color:#963d32}.grid2>*{min-width:0}.perf td,.perf th{padding:6px 9px}.small{font-size:13px}.sources{font-size:12px;color:var(--muted);display:flex;gap:14px;flex-wrap:wrap}.sources a{color:var(--muted)}.decision{font-size:16px;font-weight:600;color:var(--teal)}[hidden]{display:none!important}
+.print-sources{display:none}#performance .title{margin-bottom:12px}#performance .gap{margin-top:10px}#performance .band{padding:9px 12px}#performance .perf td{padding-top:5px;padding-bottom:5px}@page{size:A4 landscape;margin:0}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}html,body{background:white;margin:0}.nav{display:none}.sheet{box-sizing:border-box;width:297mm;height:210mm;min-height:0;margin:0;padding:7.8mm 11.6mm 5.7mm;box-shadow:none;break-after:page;break-inside:avoid}.sheet:last-of-type{break-after:auto}.app{box-shadow:none}.sheet a{text-decoration:none}.printomit{display:none}.print-sources{display:block}}
+@media screen and (max-width:850px){.sheet{padding:24px 20px;min-height:0}.grid3{grid-template-columns:1fr;gap:12px}.panes{grid-template-columns:1fr}.pane+.pane{border-left:0}.loglist{min-height:0}.foot{margin-top:16px}.nav{padding:0 14px}.nav-links{gap:7px}.headpair{align-items:start;flex-direction:column;gap:4px}}
+@media screen and (max-width:630px){.grid2,.split{grid-template-columns:1fr;gap:16px}h1{font-size:34px}h2{font-size:27px}.nav{align-items:start}.nav button{white-space:nowrap}.date{font-size:10px}.word{font-size:18px}.sheet{padding:19px 13px}.doc-table{font-size:13px}.doc-table th,.doc-table td{padding:6px 4px}.swatches{gap:5px}.sw{padding:8px 5px}.status{flex-wrap:wrap}.bar,.panetitle{padding-left:10px;padding-right:10px}}
+</style></head><body>
+<nav class="nav" aria-label="报告目录"><div class="nav-links"><a href="#workbench">工作台</a><a href="#reading">阅读</a><a href="#live">实时与长行</a><a href="#capture">采集</a><a href="#platform">双平台</a><a href="#performance">性能</a><a href="#validation">验收</a></div><button onclick="window.print()">打印报告</button></nav>
+<section class="sheet" id="workbench">
+<header class="mast"><span class="brand"><i class="mark"></i><b class="word">logbat</b> 桌面体验设计</span><span class="date">设计评审稿 01　·　2026.12.12</span></header>
+<div class="title"><div class="kicker">Desktop UX / macOS + Windows</div><h1>日志阅读工作台</h1><p>在筛选结果里发现问题，在全文中核对上下文。数据持续写入时，正在读的那一行留在原处。</p></div>
+<figure aria-label="六行日志样本的双窗格设计"><div class="app"><div class="bar"><div class="brand"><i class="mark"></i><b class="word">logbat</b><span class="file">six.log</span></div><span class="app-muted">本地文件 · 已读完</span></div>
+<div class="querybar"><span>筛选</span><span class="query">正文包含 <b>timeout</b></span><button id="book" class="toggle" aria-pressed="false">仅书签</button></div>
+<div class="panes"><div class="pane"><div class="panetitle"><b>筛选结果</b><small id="count">2 条命中 · 1 条书签补充</small></div><div class="row colheads" aria-hidden="true"><span>原行</span><span>级别</span><span>Tag</span><span>正文</span></div><div class="loglist" aria-label="可选择的筛选结果">
+<button class="row result" data-id="0" aria-pressed="false"><span class="n">0</span><span class="lv i">I</span><span class="tag">Net</span><span class="msg"><mark>timeout</mark> reach</span></button>
+<button class="row result" data-id="1" aria-pressed="false"><span class="n">1</span><span class="lv w">W</span><span class="tag">Disk</span><span class="msg"><mark>timeout</mark> ignore</span></button>
+<button class="row result" data-id="2" data-active="true" aria-pressed="true"><span class="n">2</span><span class="lv d">D</span><span class="tag">SoloTag</span><span class="msg">idle<span class="bm">书签</span></span></button>
+</div></div><div class="pane"><div class="panetitle"><b>全文上下文</b><small>原行号 · 共 6 行</small></div><div class="row colheads" aria-hidden="true"><span>原行</span><span>级别</span><span>Tag</span><span>正文</span></div><div class="loglist" id="full" tabindex="-1" aria-label="全文上下文">
+<div class="row fullrow" data-id="0"><span class="n">0</span><span class="lv i">I</span><span class="tag">Net</span><span class="msg">timeout reach</span></div>
+<div class="row fullrow" data-id="1"><span class="n">1</span><span class="lv w">W</span><span class="tag">Disk</span><span class="msg">timeout ignore</span></div>
+<div class="row fullrow is-anchor" data-id="2"><span class="n">2</span><span class="lv d">D</span><span class="tag">SoloTag</span><span class="msg">idle<span class="bm">书签</span></span></div>
+<div class="row fullrow" data-id="3"><span class="n">3</span><span class="lv e">E</span><span class="tag">Net</span><span class="msg">panic code42</span></div>
+<div class="row fullrow" data-id="4"><span class="n">4</span><span class="lv i">I</span><span class="tag">Pipe</span><span class="msg">alpha|beta Straße</span></div>
+<div class="row fullrow" data-id="5"><span class="n">5</span><span></span><span></span><span class="msg">broken row</span></div>
+</div></div></div><div class="status"><span id="statusText" aria-live="polite">所选原行 2　·　全文定位在原行 2</span><button class="locate" id="locate">在全文定位 →</button></div></div>
+<figcaption class="democaption">工作台设计示意，取自六行对照样本。HTML 版可切换「仅书签」、选择结果行，再点「在全文定位」。</figcaption></figure>
+<div class="grid3 lead-cards"><div class="rule"><h3>先给日志留空间</h3><p>默认并排看结果与全文。级别、Tag 和正文对齐。时间、PID 等列按需展开，常用动作留在当前窗格。</p></div><div class="rule"><h3>区分阅读与采集</h3><p>向上滚动只暂停画面跟尾。读取状态和新增行数继续更新，回到末尾由使用者决定。</p></div><div class="rule"><h3>让交付有凭据</h3><p>停止采集后列出各卷、行数和写入结果。窗口能显示的行数与文件已保存的行数分别呈现。</p></div></div>
+<footer class="foot"><span>使用对象　排查日志的开发者、测试与设备工程师</span><span>01 / 07</span></footer></section>
+<section class="sheet" id="reading">
+<header class="mast"><span class="brand"><i class="mark"></i><b class="word">logbat</b> 桌面体验设计</span><span class="date">离线阅读</span></header>
+<div class="title"><div class="kicker">File review</div><h2>从一条命中回到事情发生的前后</h2><p>筛选改变列表的成员，查找仅移动当前窗格的阅读位置。两者都有明确的作用范围。</p></div>
+<div class="split"><div><h3>一次完整的离线排查</h3><div class="flow">
+<div class="step"><div><b>打开文件，先读已经就绪的行</b><p>拖入文件或用「打开文件」。索引期间显示已读进度。前缀还没有命中时显示「仍在读取」，完成后才显示「没有匹配行」。</p></div></div>
+<div class="step"><div><b>筛 timeout，保留原行 2 的书签</b><p>显示原行 0、1、2。命中计数为 2，书签补充为 1。点「仅书签」只见原行 2，关闭后恢复三个结果。</p></div></div>
+<div class="step"><div><b>选结果行，再定位全文</b><p>单击只改变所选结果。点「在全文定位」后，全文滚至同一来源、同一原行，保留前后文，焦点移入全文。左侧位置和条件保留。</p></div></div>
+<div class="step"><div><b>移除书签，在全文找 idle</b><p>查找栏写明「范围 · 全文」。全文仍可跳到原行 2，左侧保留 0、1。范围改为筛选结果时提示「此范围无匹配」。</p></div></div>
+</div></div><div><h3>导出前看见将得到的内容</h3><div class="darkbox"><div class="sub">导出预览 · six.log</div><div class="strip"><span>范围</span><strong>筛选命中 · 2 行</strong></div><div class="strip"><span>内容</span><strong>仅消息正文</strong></div><div class="sample-dark">timeout reach<br>timeout ignore</div><small class="app-muted">UTF-8 文本 · 每条消息一行</small></div>
+<p class="compact gap">从已移除书签的状态导出。分栏模式默认「仅消息正文」，整行模式默认「含原行头部」。若要逐字节保留换行符等细节，使用「按来源导出原始文件」。</p>
+<p class="compact chunk"><b>筛选语法有误时</b>，在输入处标出问题，保留上次有效结果并标注其条件。快速输入时只接受最后一次请求的结果，避免行数闪回。</p></div></div>
+<div class="band gap"><b>实现依赖　</b>当前公开接口在上述用例中会滤掉书签行，查找只遍历筛选结果，筛选导出保留原行头部。书签合并、按窗格查找和正文导出须补齐后才能验收。</div>
+<footer class="foot"><span>对应 E2E-01 · NAV-01 / 03 · OUT-01 · UI-01</span><span>02 / 07</span></footer></section>
+<section class="sheet" id="live">
+<header class="mast"><span class="brand"><i class="mark"></i><b class="word">logbat</b> 桌面体验设计</span><span class="date">实时阅读与长行</span></header>
+<div class="title"><div class="kicker">Live reading</div><h2>让正在读的那一行留在眼前</h2><p>实时模式把「来源仍在写入」和「画面是否跟尾」作为两个独立状态。</p></div>
+<div class="grid2"><div><h3>读历史时，选区跟着原行走</h3><div class="darkbox"><div class="sub">实时文件 · 交互状态示意</div><div class="strip"><span>正在接收</span><span class="pill">跟随最新</span></div><div class="strip"><div><b>正在阅读历史</b><br><small>所选原行 200042</small></div><span class="pill gold">查看新增 60,000 行 ↓</span></div><div class="strip"><span>主动返回末尾</span><b>恢复跟随</b></div></div>
+<p class="compact gap">向上滚动或在尾部选文字时冻结阅读位置。后台合并更新新增计数。点击「查看新增」才跳到最新行。切回尾部时恢复跟随并明确显示状态。</p>
+<p class="compact chunk"><b>原行移出缓冲区</b>时显示「原行 200042 已移出可读范围」及最早可读行。保留已取得的选区文本供复制。内容还未取得时说明缺失范围，提供从已存文件打开的入口（若有）。</p></div>
+<div><h3>超长行按需展开，直到末尾</h3><div class="darkbox"><div class="sub">原文详情 · long.log · 原行 0</div><div class="strip"><span>长度 1 MiB</span><span class="app-muted">按字符定位 · 查看中段</span></div><div class="sample-dark">… MID　<span class="select">中🙂é</span>　…</div><div class="meta">BEGIN　 ─────　 MID　 ─────　 END</div></div>
+<p class="compact gap">主列表默认单行、固定行高。Enter 或双击打开正文详情，按需读取横向片段。详情支持查找、跨片段选择与视觉折行。Esc 返回原行和原焦点。</p>
+<p class="compact chunk"><b>复制边界</b>按完整显示字符处理。emoji 和组合音标都随选区一起复制，视觉换行不写进剪贴板。遇到无效字节可用原始来源导出保真。</p></div></div>
+<div class="band gap"><b>渲染约束　</b>只挂载视口和少量前后页。缓存与跨进程请求同时限制行数和字节数。锚点保存来源代、稳定行标识和行内偏移。长行另需分段取字节并映射字符边界。视图修订变化时重新定位，丢弃迟到的旧页。</div>
+<footer class="foot"><span>对应 E2E-03 · PERF-02 / 03 / 04 · UI-03</span><span>03 / 07</span></footer></section>
+<section class="sheet" id="capture">
+<header class="mast"><span class="brand"><i class="mark"></i><b class="word">logbat</b> 桌面体验设计</span><span class="date">设备与采集交付</span></header>
+<div class="title"><div class="kicker">Device capture</div><h2>什么时候可以把采集文件交出去？</h2><p>停止接收、写完末卷、核对文件是三个可观察的时刻。只有完成对应步骤，界面才显示对应结果。</p></div>
+<div class="split"><div><h3>开始前确认设备和采集范围</h3><div class="flow">
+<div class="step"><div><b>选设备，再选应用</b><p>设备显示名称与序列号。包选择器显示包名、解析出的 UID 及共享 UID 的范围。无法解析时给出重试或明确改采全部应用的选项。</p></div></div>
+<div class="step"><div><b>选保存目录、分卷规则，开始采集</b><p>预览本次实际来源与输出路径。采集中固定显示设备、目标包、收到行数、已写入量和当前卷。回滚额度单独设置。</p></div></div>
+<div class="step"><div><b>停止后等待末卷写完</b><p>依次显示「正在停止」「正在写入末卷」「已保存」。磁盘写满时列出最后成功卷、未写入范围和重试入口，保留可恢复数据。</p></div></div>
+<div class="step"><div><b>断连会留下时间段</b><p>显示失联时刻与设备身份。按设定重连同一设备，恢复后记录中断区间。中断期无法核实的日志量显示「未知」。</p></div></div>
+</div></div><div><h3>结束摘要，五行受控样本</h3><div class="darkbox"><div class="sub">目标状态示意 · 每 2 行分卷</div><div class="strip"><b>已保存 3 个文件</b><span class="pill">序号核对通过</span></div><div class="vols"><div class="vol"><b>001.log</b><small>2 行 · 0–1</small></div><div class="vol"><b>002.log</b><small>2 行 · 2–3</small></div><div class="vol"><b>003.log</b><small>1 行 · 4</small></div></div><p class="app-muted">重新打开各卷，按顺序读到 0、1、2、3、4，每个序号出现一次。</p></div>
+<p class="compact gap"><b>普通日志</b>可显示已关闭文件、写入结果和复读计数。受控输入带序号时，才可额外声称序号连续。设备在送达前丢失的内容不能从本地文件推知。</p>
+<p class="compact chunk"><b>耐久验收</b>使用每秒 1,000 行、持续一小时的序号流。窗口保留 10 万行，磁盘应可复读全部 360 万行，末序号为 3,599,999。</p></div></div>
+<div class="band warn gap"><b>当前缺口　</b>现有三行对照中，停止并关闭后分卷目录只有第一行。LogNote 得到两卷共三行。目标包到 UID 的自动发现也需补齐。末卷落盘和范围检查通过后，再开放相应的成功提示。</div>
+<footer class="foot"><span>对应 E2E-02 · ADB-03 / 06 · CAP-01 / 02 / 05</span><span>04 / 07</span></footer></section>
+<section class="sheet" id="platform">
+<header class="mast"><span class="brand"><i class="mark"></i><b class="word">logbat</b> 桌面体验设计</span><span class="date">双平台工作台</span></header>
+<div class="title"><div class="kicker">Visual &amp; platform design</div><h2>同一张日志表，在两套桌面上都顺手</h2><p>把视觉个性放在日志排版、命中高亮和工作台布局。窗口、文件选择、输入法与快捷键遵循本机习惯。</p></div>
+<div class="grid2"><div class="rule"><h3>窗口空间怎么用</h3><p class="compact">初次启动提供「打开文件」「连接设备」和最近文件。打开来源后进入日志工作台。筛选、查找、导出跟随当前来源。文件与采集使用同一阅读布局。</p><p class="compact">宽窗采用结果在左、全文在右，起始比例 47∶53，可拖动。窄于 960 逻辑像素时建议改为上下分窗，允许手动切换或分离全文。隐藏、分离、重新合并都保留原行和焦点。</p></div>
+<div class="rule"><h3>亮色与暗色的同一条日志</h3><div class="swatches"><div class="sw light"><small>浅色 · 日间</small><b><i class="letter w">W</i> Disk</b><span class="hit">timeout</span> ignore</div><div class="sw dark"><small>深色 · 夜间</small><b><i class="letter w">W</i> Disk</b><span class="hit">timeout</span> ignore</div></div><p class="compact gap">日志建议 13–15 px 等宽字、24 px 默认行高，支持密度和文字缩放。级别有字母，书签有文字或图标。命中用暖黄底，选区用冷蓝底。重叠时保留命中下划线。</p></div></div>
+<table class="doc-table gap"><thead><tr><th style="width:20%">操作</th><th style="width:39%">macOS</th><th>Windows</th></tr></thead><tbody>
+<tr><td>打开、查找、复制</td><td>⌘O、⌘F、⌘C。使用系统菜单和打开面板。</td><td>Ctrl+O、Ctrl+F、Ctrl+C。使用系统文件对话框。</td></tr>
+<tr><td>继续阅读</td><td colspan="2">方向键移动原行，Enter 开详情，Esc 关闭并归还焦点。查找栏显示目标窗格和上／下一处。快捷键可在菜单查看。Tab 可达筛选、结果、全文及操作。</td></tr>
+<tr><td>窗口与辅助技术</td><td>保留系统窗口按钮和全屏行为，验证触控板惯性、VoiceOver 与 Retina 缩放。</td><td>保留标题栏拖动、贴靠与系统菜单，验证滚轮、Narrator、对比度主题和 125%／150% 缩放。</td></tr></tbody></table>
+<div class="band gap"><b>可访问性判据　</b>正文对比度至少 4.5∶1。键盘焦点可见。读屏朗读来源、原行号、级别、正文和书签状态。批量追加只播报汇总，中文输入法组字阶段不触发提交。缩放后所有操作仍可通过菜单到达。</div>
+<footer class="foot"><span>对应 UI-01 / 02 / 06 / 08 / 09 · OS-01</span><span>05 / 07</span></footer></section>
+<section class="sheet" id="performance">
+<header class="mast"><span class="brand"><i class="mark"></i><b class="word">logbat</b> 桌面体验设计</span><span class="date">性能验收</span></header>
+<div class="title"><div class="kicker">Rendering &amp; measurement</div><h2>让真实窗口的测量决定渲染方案</h2><p>建议优先验证 Tauri + 系统 WebView + 虚拟化 DOM，复用 Rust 会话层。窗口壳和日志绘制可以独立评估。</p></div>
+<div class="grid2"><div class="rule"><h3>为什么先试 DOM</h3><p class="compact">两平台可复用排版、状态和键盘逻辑。在 macOS 用 WKWebView，Windows 用 WebView2，安装包可复用系统运行时。实际驻留内存要把宿主、WebView 与相关子进程计入。</p></div><div class="rule"><h3>什么时候换绘制方式</h3><p class="compact">真机若超标，先分解取页、传输、排版与绘制。仅在日志视口持续受绘制限制时，对同一负载试专用绘制层。同时复验文本选择、中文输入与读屏，再定技术路线。</p></div></div>
+<div class="headpair gap"><h3 style="margin:0">双平台建议验收线</h3><p>60 Hz 基线 · 分系统、分负载记录 · 以下数值待验证</p></div>
+<table class="doc-table perf"><thead><tr><th style="width:25%">用户操作与负载</th><th style="width:40%">从用户看得见的时刻计量</th><th>建议通过条件</th></tr></thead><tbody>
+<tr><td>热开 40 万行</td><td>打开请求至第一屏实际呈现。另记可输入、索引完成。</td><td>首屏 P95 ≤ 250 ms</td></tr>
+<tr><td>40 万／100 万行滚动</td><td>连续滚动 30 秒，覆盖首中尾，再做 100 次随机跳转。</td><td>帧间隔 P95 ≤ 20 ms。超过 100 ms 的停顿为 0</td></tr>
+<tr><td>边读边追加 60,000 行</td><td>1,000 行/秒 × 60 秒。读历史、选中、复制，再恢复跟尾。</td><td>输入至绘制 P95 ≤ 50 ms。跟尾追加至可见 P95 ≤ 250 ms</td></tr>
+<tr><td>1 MiB 单行／快速改筛选</td><td>长行选取「中🙂é」并复制。连续输入筛选，旧请求故意晚到。</td><td>长行输入至绘制 P95 ≤ 50 ms。末次筛选至首屏 P95 ≤ 250 ms</td></tr>
+<tr><td>一小时采集与资源占用</td><td>测空闲基线、稳态与峰值，每分钟记进程树内存和卷字节。</td><td>稳态内存中位数增长 ≤ 起始值的 10% 或 64 MiB，取较大者¹</td></tr>
+</tbody></table>
+<p class="trace gap">¹ 比较稳态首、末各 10 分钟。测试记录机器、系统、刷新率、缩放、运行时、文件哈希与缓存状态。两平台各报样本数、P50、P95 和最长停顿。</p>
+<div class="band gap"><b>已有模型对照　</b>同一份 40 万行预热输入，LogNote 1.2／logbat 的完整打开中位数分别为 1,401.53／107.35 ms，筛选为 121.00／131.55 ms，随机页 P95 为 12.11／204.49 µs。两端筛出 274,988 行。这组数据没有包含桌面呈现。</div>
+<footer class="foot"><span>依据 acceptance/desktop.md · review/lognote-session/README.md</span><span>06 / 07</span></footer></section>
+<section class="sheet" id="validation">
+<header class="mast"><span class="brand"><i class="mark"></i><b class="word">logbat</b> 桌面体验设计</span><span class="date">交付与验证顺序</span></header>
+<div class="title"><div class="kicker">Validation &amp; release scope</div><h2>先验证三件用户能亲手做完的事</h2><p>本稿依据仓库验收场景、公开 API 和 LogNote 1.2 的同输入对照形成。用户访谈、可用性测试和双平台窗口实测仍待进行。</p></div>
+<table class="doc-table"><thead><tr><th style="width:18%">首轮任务</th><th style="width:42%">给参与者的任务</th><th>观察与通过判据</th></tr></thead><tbody>
+<tr><td>找到故障前后文</td><td>打开 six.log，标记 idle，筛 timeout，回到原文。移除书签，再交付两个命中的正文。</td><td>定位原行 2，左侧仍保留 0、1，导出恰好两行正文。记录是否混淆筛选与查找范围。</td></tr>
+<tr><td>边接收边复制</td><td>在 40 万行中选择原行 200042 的文字。追加一分钟后复制，再回到最新一条。</td><td>文字逐字符相同、锚点稳定、最后一行正确。另强制淘汰锚点，观察能否解释提示并恢复阅读。</td></tr>
+<tr><td>交付一次采集</td><td>选择指定设备和包，采五条带序号的测试消息，阈值设为 2，停止并打开各卷。</td><td>设备和 UID 正确。受控流三卷为 2、2、1 行，五个序号各一次。模拟写满时能辨认未写入范围。</td></tr></tbody></table>
+<div class="grid2 gap"><div class="rule"><h3>原型与后端怎样排先后</h3><p class="compact"><b>先做阅读闭环。</b>并行验证虚拟列表与书签合并、全文查找、正文导出。用真实文件走通打开、筛选、定位、导出，再扩大采集入口。</p><p class="compact"><b>采集与迁移随后接入。</b>先保证目标包、末卷和重试的语义，再检查旧 XML、每文件设置和归档恢复。导入前预览可迁移项。无法确定原行的书签列入未恢复明细。</p></div>
+<div class="rule"><h3>119 个场景怎样使用</h3><p class="compact">5 条端到端旅程，41 项查看、26 项采集、24 项桌面与性能、23 项会话与完整性。仓库的 Linux 可执行性盘点为完整可测 48、部分可测 52、当前无法验 19。这三个数描述测试条件。</p><p class="compact">首轮建议邀请 6 人，macOS、Windows 各 3 人，覆盖日常排查者和设备测试者。每项记录独立完成率、误操作、耗时与恢复路径。样本用于发现障碍，两平台的时延另走仪器测量。</p></div></div>
+<div class="band gap"><b>评审建议　</b>优先确认并排布局、显式定位和跟尾恢复是否符合使用习惯。若出现复制到错误原行、交付文件漏行或误报保存成功，先修复该路径，再扩展外观与工具面板。</div>
+<div class="sources gap printomit" aria-label="资料来源"><b>依据</b><a href="../acceptance/README.md">119 项场景</a><a href="../acceptance/feasibility.md">环境可执行性</a><a href="../review/lognote-parity.md">LogNote 行为对照</a><a href="../review/lognote-session/README.md">模型基准</a><a href="../BACKEND-V1.md">后端契约</a><a href="https://github.com/cdcsgit/lognote/releases/tag/1.2">上游 1.2 发布</a></div>
+<div class="print-sources trace gap"><b>仓库依据　</b>acceptance/README.md · acceptance/feasibility.md · review/lognote-parity.md · review/lognote-session/README.md · BACKEND-V1.md</div><footer class="foot"><span>关联 E2E-01 至 E2E-05 · 完整范围见仓库 acceptance/</span><span>07 / 07</span></footer></section>
+<script>
+const resultRows = [...document.querySelectorAll('.result')];
+const fullRows = [...document.querySelectorAll('.fullrow')];
+const bookmarkButton = document.getElementById('book');
+let selected = '2';
+let anchored = '2';
+function updateStatus() {
+  document.getElementById('statusText').textContent = '所选原行 ' + selected + '　·　全文定位在原行 ' + anchored;
+}
+function selectResult(id) {
+  selected = id;
+  for (const row of resultRows) {
+    const active = row.dataset.id === id;
+    row.dataset.active = String(active);
+    row.setAttribute('aria-pressed', String(active));
+  }
+  updateStatus();
+}
+for (const row of resultRows) {
+  row.addEventListener('click', () => selectResult(row.dataset.id));
+  row.addEventListener('keydown', event => {
+    const offset = {ArrowDown: 1, ArrowUp: -1}[event.key];
+    if (!offset) return;
+    event.preventDefault();
+    const visible = resultRows.filter(item => !item.hidden);
+    const position = Math.max(0, Math.min(visible.length - 1, visible.indexOf(row) + offset));
+    selectResult(visible[position].dataset.id);
+    visible[position].focus();
+  });
+}
+bookmarkButton.addEventListener('click', () => {
+  const onlyBookmarks = bookmarkButton.getAttribute('aria-pressed') !== 'true';
+  bookmarkButton.setAttribute('aria-pressed', String(onlyBookmarks));
+  for (const row of resultRows) row.hidden = onlyBookmarks && row.dataset.id !== '2';
+  document.getElementById('count').textContent = onlyBookmarks ? '1 条书签' : '2 条命中 · 1 条书签补充';
+  if (onlyBookmarks) selectResult('2');
+});
+document.getElementById('locate').addEventListener('click', () => {
+  anchored = selected;
+  for (const row of fullRows) row.classList.toggle('is-anchor', row.dataset.id === anchored);
+  document.getElementById('full').setAttribute('aria-label','全文上下文，定位在原行 ' + anchored);
+  document.getElementById('full').focus({preventScroll:true});
+  updateStatus();
+});
+</script></body></html>

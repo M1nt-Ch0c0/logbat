@@ -20,7 +20,8 @@ pub struct LogRow {
     pub pid: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ViewSpec {
     pub show: String,
     pub hide: String,
@@ -48,7 +49,7 @@ enum Term {
     Regex(Regex),
 }
 
-struct Query {
+pub struct Query {
     terms: Vec<Term>,
 }
 
@@ -62,6 +63,9 @@ pub struct CompiledView {
 }
 
 pub fn compile_view(spec: &ViewSpec) -> Result<CompiledView, String> {
+    compile_view_limited(spec, None)
+}
+pub fn compile_view_limited(spec: &ViewSpec, limit: Option<usize>) -> Result<CompiledView, String> {
     let min_rank = match spec.min_level {
         None => None,
         Some(byte) => Some(rank(byte).ok_or_else(|| format!("bad level {}", byte as char))?),
@@ -70,15 +74,21 @@ pub fn compile_view(spec: &ViewSpec) -> Result<CompiledView, String> {
     let packages = spec
         .packages
         .iter()
-        .map(|name| if fold { ascii_lower(name.as_bytes()) } else { name.as_bytes().to_vec() })
+        .map(|name| {
+            if fold {
+                ascii_lower(name.as_bytes())
+            } else {
+                name.as_bytes().to_vec()
+            }
+        })
         .collect();
     let mut columns = Vec::with_capacity(spec.columns.len());
     for (idx, text) in &spec.columns {
-        columns.push((*idx, compile_query(text, fold)?));
+        columns.push((*idx, compile_query_limited(text, fold, limit)?));
     }
     Ok(CompiledView {
-        show: compile_query(&spec.show, fold)?,
-        hide: compile_query(&spec.hide, fold)?,
+        show: compile_query_limited(&spec.show, fold, limit)?,
+        hide: compile_query_limited(&spec.hide, fold, limit)?,
         columns,
         packages,
         fold,
@@ -86,7 +96,19 @@ pub fn compile_view(spec: &ViewSpec) -> Result<CompiledView, String> {
     })
 }
 
-fn compile_query(text: &str, fold: bool) -> Result<Query, String> {
+pub fn compile_query(text: &str, fold: bool) -> Result<Query, String> {
+    compile_query_limited(text, fold, None)
+}
+pub fn regex_terms(text: &str) -> usize {
+    text.split('|')
+        .filter(|part| part.bytes().any(|b| META.contains(&b)))
+        .count()
+}
+pub fn compile_query_limited(
+    text: &str,
+    fold: bool,
+    limit: Option<usize>,
+) -> Result<Query, String> {
     let mut terms = Vec::new();
     if text.is_empty() {
         return Ok(Query { terms });
@@ -96,7 +118,11 @@ fn compile_query(text: &str, fold: bool) -> Result<Query, String> {
             continue;
         }
         if piece.bytes().any(|b| META.contains(&b)) {
-            let re = regex::bytes::RegexBuilder::new(piece)
+            let mut builder = regex::bytes::RegexBuilder::new(piece);
+            if let Some(bytes) = limit {
+                builder.size_limit(bytes / 2).dfa_size_limit(bytes / 2);
+            }
+            let re = builder
                 .unicode(false)
                 .case_insensitive(fold)
                 .build()
@@ -126,8 +152,13 @@ fn query_hit(query: &Query, hay: &[u8]) -> bool {
 
 fn term_hit(term: &Term, hay: &[u8]) -> bool {
     match term {
-        Term::Literal { needle, fold: false } => find_sub(hay, needle),
-        Term::Literal { needle, fold: true } => find_sub(&ascii_lower(hay), needle),
+        Term::Literal {
+            needle,
+            fold: false,
+        } => find_sub(hay, needle),
+        Term::Literal { needle, fold: true } => hay
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle)),
         Term::Regex(re) => re.is_match(hay),
     }
 }
@@ -160,45 +191,79 @@ pub fn rank(level: u8) -> Option<u8> {
 
 /// 裁判对答案用的。方案的计时路径不要调用它。
 pub fn keeps(view: &CompiledView, row: &LogRow, processes: &HashMap<u32, String>) -> bool {
-    if !view.show.terms.is_empty() && !query_hit(&view.show, &row.line) {
-        return false;
+    keeps_fields(
+        view,
+        &row.line,
+        |i| row.fields.get(i).map(Vec::as_slice),
+        row.level,
+        row.pid
+            .and_then(|pid| processes.get(&pid))
+            .map(String::as_str),
+    )
+}
+
+/// Apply the same predicate to borrowed display fields of a single source row.
+pub fn keeps_fields<'a>(
+    view: &CompiledView,
+    raw: &[u8],
+    field: impl Fn(usize) -> Option<&'a [u8]>,
+    level: Option<u8>,
+    process: Option<&str>,
+) -> bool {
+    (view.show.terms.is_empty() || query_hit(&view.show, raw))
+        && !query_hit(&view.hide, raw)
+        && view
+            .columns
+            .iter()
+            .all(|(i, q)| field(*i).is_some_and(|bytes| query_hit(q, bytes)))
+        && (view.packages.is_empty()
+            || process.is_some_and(|p| {
+                view.packages.iter().any(|name| {
+                    if view.fold {
+                        p.as_bytes().eq_ignore_ascii_case(name)
+                    } else {
+                        p.as_bytes() == name
+                    }
+                })
+            }))
+        && view
+            .min_rank
+            .is_none_or(|min| level.is_none_or(|b| rank(b).is_some_and(|r| r >= min)))
+}
+
+impl Query {
+    pub fn matches(&self, bytes: &[u8]) -> bool {
+        query_hit(self, bytes)
     }
-    if query_hit(&view.hide, &row.line) {
-        return false;
-    }
-    for (idx, query) in &view.columns {
-        let Some(field) = row.fields.get(*idx) else {
-            return false;
-        };
-        if !query_hit(query, field) {
-            return false;
-        }
-    }
-    if !view.packages.is_empty() {
-        let Some(pid) = row.pid else {
-            return false;
-        };
-        let Some(name) = processes.get(&pid) else {
-            return false;
-        };
-        let got = if view.fold {
-            ascii_lower(name.as_bytes())
-        } else {
-            name.as_bytes().to_vec()
-        };
-        if !view.packages.iter().any(|want| want == &got) {
-            return false;
-        }
-    }
-    if let Some(min) = view.min_rank {
-        if let Some(level) = row.level {
-            match rank(level) {
-                Some(got) if got >= min => {}
-                _ => return false,
+
+    /// Literal terms may overlap. Keep byte offsets, including matches inside a UTF-8 scalar.
+    pub fn visit_spans<E>(
+        &self,
+        bytes: &[u8],
+        mut emit: impl FnMut(std::ops::Range<usize>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for term in &self.terms {
+            match term {
+                Term::Regex(re) => {
+                    for m in re.find_iter(bytes) {
+                        emit(m.start()..m.end())?;
+                    }
+                }
+                Term::Literal { needle, fold } => {
+                    for (i, w) in bytes.windows(needle.len()).enumerate() {
+                        if if *fold {
+                            w.eq_ignore_ascii_case(needle)
+                        } else {
+                            w == needle
+                        } {
+                            emit(i..i + needle.len())?;
+                        }
+                    }
+                }
             }
         }
+        Ok(())
     }
-    true
 }
 
 pub fn race_row(index: u32) -> LogRow {
@@ -371,6 +436,16 @@ pub fn check_view<V: View>(dir: &Path) -> Result<(), String> {
 
     let path = dir.join("view.txt");
     view.save_view_file(&path, &[3, 1, 1])?;
+    let saved = fs::read(&path).map_err(|e| e.to_string())?;
+    for unrepresentable in ["first\nbookmark 9", "last\r"] {
+        view.set_view(&ViewSpec { show: unrepresentable.into(), ..ViewSpec::default() })?;
+        if view.save_view_file(&path, &[]).is_ok() {
+            return Err("saved a filter that cannot be read back".into());
+        }
+        if fs::read(&path).map_err(|e| e.to_string())? != saved {
+            return Err("failed save replaced the existing view file".into());
+        }
+    }
     let mut other = V::open();
     other.set_rows(&rows);
     other.set_processes(&[(7, "app".into())]);
@@ -448,6 +523,15 @@ pub fn run_view_race<V: View>(name: &str, dir: &Path) -> Result<ViewScore, Strin
 }
 
 pub fn write_view_file(path: &Path, spec: &ViewSpec, bookmarks: &[u64]) -> Result<(), String> {
+    let mut values = [&spec.show, &spec.hide].into_iter()
+        .chain(spec.columns.iter().map(|(_, text)| text))
+        .chain(&spec.packages);
+    if values.any(|value| value.contains('\n') || value.ends_with('\r')) {
+        return Err("view file values must fit on a single line without a trailing CR".into());
+    }
+    if spec.min_level.is_some_and(|level| rank(level).is_none()) {
+        return Err("invalid minimum level".into());
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

@@ -12,8 +12,12 @@ mod wide;
 
 use logbat_types::{ByteOffset, ParsedLine};
 
-pub use avx2::{parse_avx2_hot, parse_avx2_prefix};
-pub use pext::{parse_pext, parse_pext_asm, parse_pext_asm_hot, parse_pext_hot};
+pub use avx2::parse_avx2_prefix;
+#[cfg(target_arch = "x86_64")]
+pub use avx2::parse_avx2_hot;
+pub use pext::{parse_pext, parse_pext_asm};
+#[cfg(target_arch = "x86_64")]
+pub use pext::{parse_pext_asm_hot, parse_pext_hot};
 pub use scalar::parse_baseline;
 pub use swar::parse_swar;
 

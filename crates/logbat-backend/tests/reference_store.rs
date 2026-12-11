@@ -30,6 +30,7 @@ impl LogStore for Rebuild {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, Error> {
+        spec.validate()?;
         self.kept = recompute(&self.bytes, spec).kept;
         Ok(self.kept.len() as u64)
     }

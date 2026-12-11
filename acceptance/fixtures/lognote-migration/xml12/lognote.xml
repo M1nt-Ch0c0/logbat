@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">
+<properties>
+<entry key="FILTERS_FILTER_1">error</entry>
+<entry key="FILTERS_FILTER_0">timeout|retry</entry>
+<entry key="SHOW_LOG_0">timeout</entry>
+<entry key="CMDS_TITLE_0">示例命令</entry>
+<entry key="PACKAGES_ITEM_0">com.example.app|true</entry>
+<entry key="PACKAGES_ITEM_1">com.example.extra|false</entry>
+<entry key="FILTERS_TABLEBAR_0">true</entry>
+<entry key="FILTERS_TABLEBAR_1">false</entry>
+<entry key="SHOW_LOG_1">retry</entry>
+<entry key="SHOW_LOG_CHECK">true</entry>
+<entry key="LOG_FORMAT">示例分号</entry>
+<entry key="SEARCH_LOG_0">idle</entry>
+<entry key="CMDS_CMD_0">echo migration-check</entry>
+<entry key="TOKEN_CHECK_2">false</entry>
+<entry key="CMDS_TABLEBAR_0">false</entry>
+<entry key="TOKEN_CHECK_1">false</entry>
+<entry key="HIGHLIGHT_LOG_CHECK">false</entry>
+<entry key="CONFIG_VERSION">4</entry>
+<entry key="TOKEN_CHECK_0">false</entry>
+<entry key="LOG_LEVEL">1</entry>
+<entry key="FILTERS_TITLE_0">网络</entry>
+<entry key="TOOL_TEST_ENABLE">false</entry>
+<entry key="FILTERS_TITLE_1">异常</entry>
+</properties>

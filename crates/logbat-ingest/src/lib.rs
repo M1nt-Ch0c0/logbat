@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 use logbat_scan::scan_scalar;
 use logbat_types::{sample_from_elapsed, write_report, Machine, ScanState};
 
+mod command;
+pub use command::CommandOutput;
+mod split;
+pub use split::SplitOutput;
+
 pub const RACE_LINES: u32 = 120_000;
 pub const RACE_EXTRA: u32 = 800;
 pub const RACE_KEEP: usize = 4096;
@@ -138,24 +143,33 @@ pub fn check_ingest<I: Ingest>(dir: &Path) -> Result<(), String> {
     ing.poll().map_err(|e| e.to_string())?;
     expect_lines(&ing, &["hello", "world"])?;
 
-    ing.start_command("sh", &["-c".into(), "printf 'live\\n'; sleep 30".into()])
-        .map_err(|e| e.to_string())?;
+    let gate_dir = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+    let gate = gate_dir.path().join("continue");
+    let script = r#"sleep 6 & printf 'live\r'; n=0
+while [ ! -f "$1" ] && [ "$n" -lt 200 ]; do sleep 0.02; n=$((n+1)); done
+printf '\nnext'; wait"#;
+    ing.start_command("sh", &["-c".into(), script.into(), "sh".into(), gate.to_string_lossy().into_owned()])?;
+    for expected in [&["live\r"][..], &["live", "next"][..]] {
+        let started = Instant::now();
+        loop {
+            ing.poll()?;
+            if visible(&ing)?.iter().map(String::as_str).eq(expected.iter().copied()) {
+                break;
+            }
+            if started.elapsed() >= Duration::from_secs(2) {
+                return Err(format!("live command lines {:?}, expected {expected:?}", visible(&ing)?));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::write(&gate, []).map_err(|e| e.to_string())?;
+    }
     let started = Instant::now();
-    loop {
-        ing.poll().map_err(|e| e.to_string())?;
-        if visible(&ing)?.iter().any(|line| line == "live") {
-            break;
-        }
-        if started.elapsed() > Duration::from_secs(2) {
-            return Err("command output did not arrive before the process exited".into());
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    ing.stop_command()?;
+    if started.elapsed() >= Duration::from_secs(2) {
+        return Err("stop_command waited for the descendant holding stdout".into());
     }
-    ing.stop_command().map_err(|e| e.to_string())?;
-    if !visible(&ing)?.iter().any(|line| line == "live") {
-        return Err("stop_command dropped output".into());
-    }
-    ing.stop_command().map_err(|e| e.to_string())?;
+    expect_lines(&ing, &["live", "next"])?;
+    ing.stop_command()?;
 
     let before = ing.len();
     let adb = ing.list_adb_devices();
@@ -182,7 +196,7 @@ pub fn check_ingest<I: Ingest>(dir: &Path) -> Result<(), String> {
 
     let many = dir.join("many.log");
     fs::write(&many, "1\n2\n3\n4\n").map_err(|e| e.to_string())?;
-    ing.open_files(&[many]).map_err(|e| e.to_string())?;
+    ing.open_files(std::slice::from_ref(&many)).map_err(|e| e.to_string())?;
     ing.bookmark(0);
     ing.bookmark(3);
     let split = dir.join("split");
@@ -193,6 +207,12 @@ pub fn check_ingest<I: Ingest>(dir: &Path) -> Result<(), String> {
     }
     if read_split(&split)? != ["1".to_string(), "2".to_string()] {
         return Err(format!("split lines: {:?}", read_split(&split)?));
+    }
+    let mut sentinel = tempfile::NamedTempFile::new_in(&split).map_err(|e| e.to_string())?;
+    sentinel.write_all(b"user data").map_err(|e| e.to_string())?;
+    ing.follow(&many)?;
+    if fs::read(sentinel.path()).map_err(|e| e.to_string())? != b"user data" {
+        return Err("following a new file changed an unrelated file in the split directory".into());
     }
     Ok(())
 }
@@ -207,9 +227,10 @@ pub struct IngestScore {
 
 pub fn run_ingest_race<I: Ingest>(name: &str, dir: &Path) -> Result<IngestScore, String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let path = dir.join("input.log");
+    let scratch = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+    let path = scratch.path().join("input.log");
     write_race(&path, 0, RACE_LINES)?;
-    let split = dir.join("split");
+    let split = scratch.path().join("split");
     let mut ing = I::open();
     ing.set_scrollback(RACE_KEEP, Some(split.clone()))
         .map_err(|e| e.to_string())?;
@@ -399,20 +420,11 @@ fn line_strings(bytes: &[u8]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::MetadataExt;
-    use std::process::{Child, Stdio};
-    use std::sync::{Arc, Mutex};
-    use std::thread::JoinHandle;
-
-    struct Running {
-        child: Child,
-        buf: Arc<Mutex<Vec<u8>>>,
-        handle: Option<JoinHandle<()>>,
-    }
-
+    use std::io::Read;
+    use same_file::Handle;
     struct Follow {
         path: PathBuf,
-        inode: u64,
+        handle: Handle,
         prefix_len: usize,
         seen_len: u64,
     }
@@ -421,12 +433,12 @@ mod tests {
         all: Vec<String>,
         visible_start: usize,
         split_written: usize,
-        part_seq: u32,
         limit: Option<usize>,
-        split: Option<PathBuf>,
+        split: SplitOutput,
         follow: Option<Follow>,
         marks: Vec<u64>,
-        cmd: Option<Running>,
+        cmd: Option<CommandOutput>,
+        cmd_bytes: Vec<u8>,
     }
 
     impl JudgeStore {
@@ -460,31 +472,11 @@ mod tests {
             if lines.is_empty() {
                 return Ok(());
             }
-            let Some(dir) = self.split.clone() else {
+            let Some(mut file) = self.split.create_part().map_err(|e| e.to_string())? else {
                 return Ok(());
             };
-            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let path = dir.join(format!("part-{:04}.log", self.part_seq));
-            self.part_seq += 1;
-            let mut file = File::create(path).map_err(|e| e.to_string())?;
             for line in lines {
                 writeln!(file, "{line}").map_err(|e| e.to_string())?;
-            }
-            Ok(())
-        }
-
-        fn clear_split_files(&self) -> Result<(), String> {
-            let Some(dir) = &self.split else {
-                return Ok(());
-            };
-            if !dir.exists() {
-                return Ok(());
-            }
-            for ent in fs::read_dir(dir).map_err(|e| e.to_string())? {
-                let path = ent.map_err(|e| e.to_string())?.path();
-                if path.is_file() {
-                    fs::remove_file(path).map_err(|e| e.to_string())?;
-                }
             }
             Ok(())
         }
@@ -493,36 +485,28 @@ mod tests {
             self.all.clear();
             self.visible_start = 0;
             self.split_written = 0;
-            self.part_seq = 0;
             self.marks.clear();
-            self.clear_split_files()
+            self.split.reset().map_err(|e| e.to_string())
         }
 
         fn stop_child(&mut self) -> Result<(), String> {
-            let Some(mut run) = self.cmd.take() else {
-                return Ok(());
-            };
-            let _ = run.child.kill();
-            let _ = run.child.wait();
-            if let Some(handle) = run.handle.take() {
-                let _ = handle.join();
-            }
+            self.cmd = None;
+            self.cmd_bytes.clear();
             Ok(())
         }
 
         fn poll_follow(&mut self) -> Result<(), String> {
-            let path = self.follow.as_ref().expect("follow").path.clone();
-            let old_inode = self.follow.as_ref().expect("follow").inode;
-            let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-            let inode = meta.ino();
-            let seen = meta.len();
-            let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-            if inode != old_inode {
+            let follow = self.follow.as_ref().expect("follow");
+            let mut handle = File::open(&follow.path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            let seen = bytes.len() as u64;
+            if handle != follow.handle {
                 let prefix = self.all.len();
                 self.all.extend(line_strings(&bytes));
                 let follow = self.follow.as_mut().expect("follow");
                 follow.prefix_len = prefix;
-                follow.inode = inode;
+                follow.handle = handle;
                 follow.seen_len = seen;
             } else {
                 let prefix = self.follow.as_ref().expect("follow").prefix_len;
@@ -534,19 +518,10 @@ mod tests {
         }
 
         fn poll_cmd(&mut self) -> Result<(), String> {
-            let run = self.cmd.as_mut().expect("cmd");
-            let finished = run.child.try_wait().map_err(|e| e.to_string())?.is_some();
-            let buf = run.buf.lock().map_err(|e| e.to_string())?.clone();
-            self.all = line_strings(&buf);
-            self.apply_window()?;
-            if finished {
-                let mut run = self.cmd.take().expect("cmd");
-                let _ = run.child.wait();
-                if let Some(handle) = run.handle.take() {
-                    let _ = handle.join();
-                }
-            }
-            Ok(())
+            let bytes = self.cmd.as_mut().expect("cmd").poll().map_err(|e| e.to_string())?;
+            self.cmd_bytes.extend(bytes);
+            self.all = line_strings(&self.cmd_bytes);
+            self.apply_window()
         }
     }
 
@@ -556,12 +531,12 @@ mod tests {
                 all: Vec::new(),
                 visible_start: 0,
                 split_written: 0,
-                part_seq: 0,
                 limit: None,
-                split: None,
+                split: SplitOutput::default(),
                 follow: None,
                 marks: Vec::new(),
                 cmd: None,
+                cmd_bytes: Vec::new(),
             }
         }
 
@@ -584,15 +559,16 @@ mod tests {
 
         fn follow(&mut self, path: &Path) -> Result<(), String> {
             self.stop_child()?;
-            let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-            let bytes = fs::read(path).map_err(|e| e.to_string())?;
+            let mut handle = File::open(path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             self.reset_window()?;
             self.all = line_strings(&bytes);
             self.follow = Some(Follow {
                 path: path.to_path_buf(),
-                inode: meta.ino(),
+                handle,
                 prefix_len: 0,
-                seen_len: meta.len(),
+                seen_len: bytes.len() as u64,
             });
             self.apply_window()
         }
@@ -627,48 +603,18 @@ mod tests {
             self.stop_child()?;
             self.follow = None;
             self.reset_window()?;
-            let mut child = Command::new(program)
-                .args(args)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            let mut stdout = child.stdout.take().ok_or("no stdout")?;
-            let buf = Arc::new(Mutex::new(Vec::new()));
-            let shared = Arc::clone(&buf);
-            let handle = std::thread::spawn(move || {
-                use std::io::Read;
-                let mut tmp = [0u8; 8192];
-                loop {
-                    match stdout.read(&mut tmp) {
-                        Ok(0) => break,
-                        Ok(n) => shared.lock().expect("cmd buf").extend_from_slice(&tmp[..n]),
-                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(_) => break,
-                    }
-                }
-            });
-            self.cmd = Some(Running {
-                child,
-                buf,
-                handle: Some(handle),
-            });
+            self.cmd = Some(CommandOutput::start(program, args).map_err(|e| e.to_string())?);
             Ok(())
         }
 
         fn stop_command(&mut self) -> Result<(), String> {
-            let Some(mut run) = self.cmd.take() else {
+            let Some(mut command) = self.cmd.take() else {
                 return Ok(());
             };
-            let _ = run.child.kill();
-            let _ = run.child.wait();
-            if let Some(handle) = run.handle.take() {
-                let _ = handle.join();
-            }
-            let buf = run.buf.lock().map_err(|e| e.to_string())?.clone();
-            self.all = line_strings(&buf);
-            self.apply_window()?;
-            Ok(())
+            self.cmd_bytes.extend(command.stop().map_err(|e| e.to_string())?);
+            self.all = line_strings(&self.cmd_bytes);
+            self.cmd_bytes.clear();
+            self.apply_window()
         }
 
         fn list_adb_devices(&mut self) -> Result<Vec<String>, String> {
@@ -677,7 +623,7 @@ mod tests {
 
         fn set_scrollback(&mut self, limit: usize, split_dir: Option<PathBuf>) -> Result<(), String> {
             self.limit = Some(limit);
-            self.split = split_dir;
+            self.split.set_directory(split_dir);
             self.apply_window()
         }
 

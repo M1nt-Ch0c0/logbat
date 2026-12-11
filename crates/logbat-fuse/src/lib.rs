@@ -143,6 +143,19 @@ pub fn check_fuse_with<S: FusedStore>(dir: &Path, budget: Budget) -> Result<(), 
         budget_ok(&store, budget)?;
         match_filter(&mut store, &bytes, &spec)?;
     }
+    let previous = bench_filters()[0];
+    for invalid in [
+        FilterSpec { include: &[b""], ..previous },
+        FilterSpec { exclude: &[b""], ..previous },
+    ] {
+        if !matches!(
+            store.set_filter(&invalid),
+            Err(FuseError::Log(Error::EmptyNeedle))
+        ) {
+            return Err("empty filter needle must return EmptyNeedle".into());
+        }
+        match_filter(&mut store, &bytes, &previous)?;
+    }
     let extra = b"11-20 23:29:26.910  1  2 I tag     : Caught\n";
     append_file(&main, extra)?;
     store.poll().map_err(|e| e.to_string())?;
@@ -460,6 +473,18 @@ fn match_window<S: FusedStore>(
     raw: &[logbat_backend::RawLine],
 ) -> Result<(), String> {
     let mut out = Vec::new();
+    let len = kept.len() as u64;
+    store.window(len, 1, &mut out).map_err(|err| err.to_string())?;
+    if !out.is_empty() {
+        return Err("window at end must be empty".into());
+    }
+    if !matches!(
+        store.window(len + 1, 1, &mut out),
+        Err(FuseError::Log(Error::OutOfRange { requested, len: actual }))
+            if requested == len + 1 && actual == len
+    ) {
+        return Err("window beyond end must return OutOfRange".into());
+    }
     for start in [0u64, (kept.len() as u64).saturating_sub(20)] {
         out.clear();
         let count = 20u32.min((kept.len() as u64).saturating_sub(start) as u32);

@@ -1,0 +1,35 @@
+{
+  "format": "plain",
+  "events": [
+    {"enable_trigger": {"id": "timeout", "rule_version": 1, "pattern": "timeout", "executor": "record_job"}},
+    {"source": "A", "batch": 1, "data": "same\n"},
+    {"source": "B", "batch": 1, "data": "same\n"},
+    {"bookmark": {"source": "B", "start": 0}},
+    {"source": "A", "batch": 2, "data": "time"},
+    {"set_view": {"show": "time"}},
+    {"pin_filtered_export": "before"},
+    {"source": "B", "batch": 2, "data": "tail"},
+    {"source": "B", "batch": 3, "finish": true},
+    {"source": "A", "batch": 3, "data": "out\r"},
+    {"source": "A", "batch": 4, "data": "\n"},
+    {"source": "A", "batch": 4, "data": "\n"},
+    {"source": "A", "batch": 5, "finish": true},
+    {"save_filtered_export": "at_end"},
+    {"set_view": {"show": ""}},
+    {"save_archive_and_view": "at_end"}
+  ],
+  "expected": {
+    "sources": {"A": "same\ntimeout\r\n", "B": "same\ntail"},
+    "rows": [
+      {"source": "A", "start": 0, "end": 4, "terminator_len": 1},
+      {"source": "B", "start": 0, "end": 4, "terminator_len": 1},
+      {"source": "A", "start": 5, "end": 12, "terminator_len": 2},
+      {"source": "B", "start": 5, "end": 9, "terminator_len": 0}
+    ],
+    "export_before": "time\n",
+    "export_filtered_at_end": "timeout\n",
+    "export_all_at_end": "same\nsame\ntimeout\ntail\n",
+    "bookmark_raw_rank": 1,
+    "sealed_timeout_jobs": 1
+  }
+}

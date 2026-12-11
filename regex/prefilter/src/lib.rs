@@ -30,13 +30,14 @@ enum Plan {
     None,
     /// 命中等价于某个字面量（或其中之一）出现。
     Exact(Engine),
-    /// 字面量之间只有字节类重复。先筛字面量，再按距离确认，不再跑正则。
-    Gaps {
+    /// 两段字面量之间的单个间隔。先检查首对候选，存在歧义时用正则确认。
+    Gap {
         engine: Engine,
-        also: Vec<Vec<u8>>,
-        parts: Vec<Vec<u8>>,
-        gaps: Vec<MiddleGap>,
+        first: Vec<u8>,
+        second: Vec<u8>,
+        gap: MiddleGap,
         fold: bool,
+        re: Regex,
     },
     /// 先找必现字面量，再确认。
     Filter {
@@ -52,7 +53,7 @@ enum Plan {
     Scan {
         re: Regex,
         min_len: usize,
-        /// 模式吃不进 CR/LF、也没有锚点，整文件 `find_iter` 与逐行等价。
+        /// 模式吃不进 CR/LF、也没有锚点，可以整段搜索再按行界确认。
         whole: bool,
     },
 }
@@ -134,19 +135,9 @@ impl Rex for PrefilterRex {
                     true
                 });
             }
-            Plan::Gaps {
-                engine,
-                also,
-                parts,
-                gaps,
-                fold,
-            } => {
-                let fold = *fold;
+            Plan::Gap { engine, first, second, gap, fold, re } => {
                 scan_engine(file, lines, engine, |idx, hay| {
-                    if also.iter().any(|needle| !contains_one(hay, needle, fold)) {
-                        return false;
-                    }
-                    if match_gaps(hay, parts, gaps, fold) {
+                    if match_gap(hay, first, second, gap, *fold, re) {
                         out.push(idx);
                     }
                     true
@@ -194,7 +185,7 @@ impl PrefilterRex {
             Plan::All => "all",
             Plan::None => "none",
             Plan::Exact(_) => "literal",
-            Plan::Gaps { .. } => "gap",
+            Plan::Gap { .. } => "gap",
             Plan::Filter { .. } => "prefilter",
             Plan::ClassRun { .. } => "scan-class",
             Plan::Scan { whole: false, .. } => "scan-line",
@@ -236,7 +227,7 @@ fn build_plan(hir: Hir, re: Regex) -> Plan {
             }
         }
     }
-    if let Some(plan) = plan_gaps(&hir) {
+    if let Some(plan) = plan_gaps(&hir, &re) {
         return plan;
     }
     if let Some(alts) = info.best.as_ref() {
@@ -268,34 +259,27 @@ fn build_plan(hir: Hir, re: Regex) -> Plan {
     }
 }
 
-fn plan_gaps(hir: &Hir) -> Option<Plan> {
+fn plan_gaps(hir: &Hir, re: &Regex) -> Option<Plan> {
     let parsed = literal_gaps(hir)?;
     let folded = parsed.fold.search_folded();
     if parsed.gaps.is_empty() {
         let engine = Engine::try_build(&parsed.parts, folded)?;
         return Some(Plan::Exact(engine));
     }
-    let primary = parsed
-        .parts
-        .iter()
-        .max_by_key(|part| part.len())?
-        .clone();
+    let [first, second]: [Vec<u8>; 2] = parsed.parts.try_into().ok()?;
+    let [gap]: [MiddleGap; 1] = parsed.gaps.try_into().ok()?;
+    let primary = if first.len() > second.len() { &first } else { &second };
     if primary.len() < 2 {
         return None;
     }
-    let also: Vec<Vec<u8>> = parsed
-        .parts
-        .iter()
-        .filter(|part| part.as_slice() != primary.as_slice() && part.len() >= 2)
-        .cloned()
-        .collect();
-    let engine = Engine::try_build(&[primary], folded)?;
-    Some(Plan::Gaps {
+    let engine = Engine::try_build(std::slice::from_ref(primary), folded)?;
+    Some(Plan::Gap {
         engine,
-        also,
-        parts: parsed.parts,
-        gaps: parsed.gaps,
+        first,
+        second,
+        gap,
         fold: folded,
+        re: re.clone(),
     })
 }
 
@@ -313,8 +297,8 @@ fn scan_engine(file: &[u8], lines: &[ByteSpan], engine: &Engine, mut on_line: im
         Engine::Mem(needle) => {
             let finder = Finder::new(needle.as_slice());
             let n = needle.len();
-            scan_from(file, lines, on_line, |pos| {
-                let rel = finder.find(&file[pos..])?;
+            scan_from(file, lines, on_line, |pos, limit| {
+                let rel = finder.find(&file[pos..limit])?;
                 let start = pos + rel;
                 Some((start, start + n))
             });
@@ -327,8 +311,8 @@ fn scan_engine(file: &[u8], lines: &[ByteSpan], engine: &Engine, mut on_line: im
                 scan_from(file, lines, |idx, _| {
                     tmp.push(idx);
                     true
-                }, |pos| {
-                    let rel = finder.find(&file[pos..])?;
+                }, |pos, limit| {
+                    let rel = finder.find(&file[pos..limit])?;
                     let start = pos + rel;
                     Some((start, start + n))
                 });
@@ -345,11 +329,11 @@ fn scan_engine(file: &[u8], lines: &[ByteSpan], engine: &Engine, mut on_line: im
             }
         }
         Engine::Ci(needle) => {
-            scan_from(file, lines, on_line, |pos| find_ci(file, needle, pos));
+            scan_from(file, lines, on_line, |pos, limit| find_ci(&file[..limit], needle, pos));
         }
         Engine::Aho(ac) => {
-            scan_from(file, lines, on_line, |pos| {
-                let m = ac.find(&file[pos..])?;
+            scan_from(file, lines, on_line, |pos, limit| {
+                let m = ac.find(&file[pos..limit])?;
                 Some((pos + m.start(), pos + m.end()))
             });
         }
@@ -360,12 +344,12 @@ fn scan_from(
     file: &[u8],
     lines: &[ByteSpan],
     mut on_line: impl FnMut(u32, &[u8]) -> bool,
-    mut find_at: impl FnMut(usize) -> Option<(usize, usize)>,
+    mut find_at: impl FnMut(usize, usize) -> Option<(usize, usize)>,
 ) {
     let mut pos = 0usize;
     let mut li = 0usize;
     while pos < file.len() {
-        let Some((start, end)) = find_at(pos) else {
+        let Some((start, end)) = find_at(pos, file.len()) else {
             break;
         };
         if end <= start {
@@ -384,48 +368,27 @@ fn scan_from(
         let sp = lines[li];
         let ss = sp.start as usize;
         let ee = sp.end as usize;
-        if start >= ss && end <= ee && ee <= file.len() {
-            let hay = &file[ss..ee];
-            let _ = on_line(li as u32, hay);
-            pos = ee.max(end);
-            if pos <= start {
-                break;
-            }
-            li += 1;
+        if start < ss {
+            pos = ss;
             continue;
         }
-        let next = start.saturating_add(1);
-        if next <= pos {
-            break;
+        // 优先匹配的长分支可能越过行尾。在行里再找一次，以免漏掉较短分支。
+        if end <= ee || find_at(start, ee).is_some() {
+            let _ = on_line(li as u32, &file[ss..ee]);
         }
-        pos = next;
+        pos = ee;
+        li += 1;
     }
 }
 
 fn scan_whole(file: &[u8], lines: &[ByteSpan], re: &Regex, out: &mut Vec<u32>) {
-    let mut li = 0usize;
-    let mut covered_until = 0usize;
-    for m in re.find_iter(file) {
-        let start = m.start();
-        let end = m.end();
-        if start < covered_until || end <= start {
-            continue;
-        }
-        while li < lines.len() && lines[li].end as usize <= start {
-            li += 1;
-        }
-        if li >= lines.len() {
-            break;
-        }
-        let sp = lines[li];
-        let ss = sp.start as usize;
-        let ee = sp.end as usize;
-        if start >= ss && end <= ee {
-            out.push(li as u32);
-            covered_until = ee;
-            li += 1;
-        }
-    }
+    scan_from(file, lines, |idx, _| {
+        out.push(idx);
+        true
+    }, |pos, limit| {
+        let m = re.find(&file[pos..limit])?;
+        Some((pos + m.start(), pos + m.end()))
+    });
 }
 
 fn scan_class(file: &[u8], lines: &[ByteSpan], bits: &[u8; 256], min: usize, out: &mut Vec<u32>) {
@@ -469,59 +432,33 @@ fn scan_lines(file: &[u8], lines: &[ByteSpan], re: &Regex, min_len: usize, out: 
     }
 }
 
-fn match_gaps(hay: &[u8], parts: &[Vec<u8>], gaps: &[MiddleGap], fold: bool) -> bool {
-    match_from(hay, parts, gaps, fold, 0, 0, None, None)
-}
-
-fn match_from(
+fn match_gap(
     hay: &[u8],
-    parts: &[Vec<u8>],
-    gaps: &[MiddleGap],
+    first: &[u8],
+    second: &[u8],
+    gap: &MiddleGap,
     fold: bool,
-    idx: usize,
-    from: usize,
-    max_start: Option<usize>,
-    class_from: Option<usize>,
+    re: &Regex,
 ) -> bool {
-    let lit = &parts[idx];
-    let mut pos = from;
-    while let Some(start) = find_lit(hay, lit, pos, fold) {
-        if max_start.is_some_and(|max| start > max) {
-            return false;
-        }
-        if let Some(origin) = class_from {
-            let bits = &gaps[idx - 1].bits;
-            if hay[origin..start].iter().any(|&byte| bits[byte as usize] == 0) {
-                return false;
-            }
-        }
-        let end = start + lit.len();
-        if idx + 1 == parts.len() {
-            return true;
-        }
-        let gap = &gaps[idx];
-        let Some(next_from) = end.checked_add(gap.min) else {
-            return false;
-        };
-        if next_from > hay.len() {
-            return false;
-        }
-        let next_max = gap.max.and_then(|max| end.checked_add(max));
-        if match_from(
-            hay,
-            parts,
-            gaps,
-            fold,
-            idx + 1,
-            next_from,
-            next_max,
-            Some(end),
-        ) {
-            return true;
-        }
-        pos = start + 1;
+    let Some(start) = find_lit(hay, first, 0, fold) else {
+        return false;
+    };
+    let end = start + first.len();
+    let Some(from) = end.checked_add(gap.min) else {
+        return false;
+    };
+    let Some(next) = find_lit(hay, second, from, fold) else {
+        // 后续起点要求 second 出现得更晚，也没有匹配。
+        return false;
+    };
+    if gap.max.is_none_or(|max| next - end <= max)
+        && hay[end..next].iter().all(|&b| gap.bits[b as usize] != 0)
+    {
+        return true;
     }
-    false
+    // 对这个起点，更晚的 second 仍然超距或跨过不允许的字节。
+    // 剩余起点交给引擎一次搜索，避免反复扫描一行的尾部。
+    re.is_match(&hay[start + 1..])
 }
 
 fn find_lit(hay: &[u8], needle: &[u8], from: usize, fold: bool) -> Option<usize> {

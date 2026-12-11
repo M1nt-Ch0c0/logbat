@@ -2,13 +2,15 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+use logbat_ingest::CommandOutput;
 use std::time::{Duration, Instant};
 
 use logbat_scan::scan_scalar;
 use logbat_types::ScanState;
+use same_file::Handle;
 
 use crate::format::LogFormat;
 use crate::query::Query;
@@ -65,15 +67,15 @@ pub struct Session {
     split_dir: Option<PathBuf>,
     split_seq: u32,
     follow: Option<Follow>,
-    child: Option<Child>,
+    child: Option<CommandOutput>,
+    command_partial: bool,
     triggers: Vec<Trigger>,
     seen_for_trigger: usize,
 }
 
-#[derive(Clone)]
 struct Follow {
     path: PathBuf,
-    inode: u64,
+    handle: Handle,
     len: u64,
 }
 
@@ -96,6 +98,7 @@ impl Session {
             split_seq: 0,
             follow: None,
             child: None,
+            command_partial: false,
             triggers: Vec::new(),
             seen_for_trigger: 0,
         }
@@ -119,26 +122,27 @@ impl Session {
     }
 
     pub fn open_file(&mut self, path: &Path) -> Result<(), String> {
-        self.bytes.clear();
-        self.lines.clear();
-        self.bookmarks.clear();
-        self.seen_for_trigger = 0;
-        self.ingest(&fs::read(path).map_err(|e| e.to_string())?)?;
-        self.follow = Some(follow_of(path)?);
-        Ok(())
+        self.open_files(&[path.to_path_buf()])
     }
 
     pub fn open_files(&mut self, paths: &[PathBuf]) -> Result<(), String> {
         self.bytes.clear();
         self.lines.clear();
         self.bookmarks.clear();
+        self.follow = None;
         self.seen_for_trigger = 0;
         for path in paths {
-            self.ingest(&fs::read(path).map_err(|e| e.to_string())?)?;
+            let mut handle = File::open(path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            self.ingest(&bytes)?;
+            self.follow = Some(Follow {
+                path: path.clone(),
+                handle,
+                len: bytes.len() as u64,
+            });
         }
-        if let Some(last) = paths.last() {
-            self.follow = Some(follow_of(last)?);
-        }
+        self.rebuild();
         Ok(())
     }
 
@@ -349,21 +353,17 @@ impl Session {
 
     pub fn start_command(&mut self, program: &str, args: &[String]) -> Result<(), String> {
         self.stop_command()?;
-        let child = Command::new(program)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        self.child = Some(child);
+        self.child = Some(CommandOutput::start(program, args).map_err(|e| e.to_string())?);
+        self.command_partial = false;
         Ok(())
     }
 
     pub fn stop_command(&mut self) -> Result<(), String> {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            let bytes = child.stop().map_err(|e| e.to_string())?;
+            self.ingest_command(bytes)?;
         }
+        self.command_partial = false;
         Ok(())
     }
 
@@ -436,46 +436,34 @@ impl Session {
     }
 
     fn poll_follow(&mut self) -> Result<(), String> {
-        let Some(follow) = self.follow.clone() else {
+        let Some(follow) = self.follow.as_ref() else {
             return Ok(());
         };
-        let meta = fs::metadata(&follow.path).map_err(|e| e.to_string())?;
-        let inode = inode_of(&meta);
-        let len = meta.len();
-        if inode != follow.inode {
-            let bytes = fs::read(&follow.path).map_err(|e| e.to_string())?;
-            self.ingest(&bytes)?;
-            self.follow = Some(Follow {
-                path: follow.path,
-                inode,
-                len,
-            });
+        let mut handle = File::open(&follow.path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
+        let len = handle.as_file().metadata().map_err(|e| e.to_string())?.len();
+        let rotated = handle != follow.handle;
+        if !rotated && len == follow.len {
             return Ok(());
         }
-        if len < follow.len {
+        let truncated = !rotated && len < follow.len;
+        let start = if rotated || truncated { 0 } else { follow.len };
+        let file = handle.as_file_mut();
+        file.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if truncated {
             self.bytes.clear();
             self.lines.clear();
             self.bookmarks.clear();
             self.seen_for_trigger = 0;
-            let bytes = fs::read(&follow.path).map_err(|e| e.to_string())?;
-            self.ingest(&bytes)?;
-            self.follow = Some(Follow {
-                path: follow.path,
-                inode,
-                len,
-            });
-            return Ok(());
         }
-        if len > follow.len {
-            let all = fs::read(&follow.path).map_err(|e| e.to_string())?;
-            let start = follow.len as usize;
-            if start <= all.len() {
-                self.ingest(&all[start..])?;
-            }
-            if let Some(slot) = &mut self.follow {
-                slot.len = len;
-            }
+        self.ingest(&bytes)?;
+        if truncated && bytes.is_empty() {
+            self.rebuild();
         }
+        let follow = self.follow.as_mut().expect("follow");
+        follow.handle = handle;
+        follow.len = start + bytes.len() as u64;
         Ok(())
     }
 
@@ -483,14 +471,23 @@ impl Session {
         let Some(child) = &mut self.child else {
             return Ok(());
         };
-        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-            let mut buf = Vec::new();
-            if let Some(out) = child.stdout.as_mut() {
-                out.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-            }
-            self.child = None;
-            self.ingest(&buf)?;
+        let bytes = child.poll().map_err(|e| e.to_string())?;
+        self.ingest_command(bytes)
+    }
+
+    fn ingest_command(&mut self, mut bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.is_empty() {
+            return Ok(());
         }
+        if self.command_partial {
+            if let Some(last) = self.lines.pop() {
+                let mut merged = self.bytes.split_off(last.start);
+                merged.append(&mut bytes);
+                bytes = merged;
+            }
+        }
+        self.ingest(&bytes)?;
+        self.command_partial = !bytes.ends_with(b"\n");
         Ok(())
     }
 
@@ -498,6 +495,7 @@ impl Session {
         if chunk.is_empty() {
             return Ok(());
         }
+        self.command_partial = false;
         let base = self.bytes.len();
         self.bytes.extend_from_slice(chunk);
         let mut spans = Vec::new();
@@ -686,25 +684,4 @@ fn keep_line(
         }
     }
     true
-}
-
-fn follow_of(path: &Path) -> Result<Follow, String> {
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    Ok(Follow {
-        path: path.to_path_buf(),
-        inode: inode_of(&meta),
-        len: meta.len(),
-    })
-}
-
-fn inode_of(meta: &std::fs::Metadata) -> u64 {
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::MetadataExt::ino(meta)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = meta;
-        0
-    }
 }

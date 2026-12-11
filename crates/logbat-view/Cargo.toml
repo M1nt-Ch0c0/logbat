@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 logbat-types = { path = "../logbat-types" }
 regex = "1"
+serde = { version = "1", features = ["derive"] }

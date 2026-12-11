@@ -1,0 +1,13 @@
+[package]
+name = "logbat-field-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "In-memory formatted log store with indexed fields and windowed rendering"
+
+[dependencies]
+logbat-format = { path = "../logbat-format" }
+logbat-scan = { path = "../logbat-scan" }
+logbat-types = { path = "../logbat-types" }
+regex = "1"

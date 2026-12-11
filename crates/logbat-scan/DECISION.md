@@ -7,12 +7,13 @@
 | scalar | 逐字节找 LF，再看前一字节是不是 CR |
 | memchr | `memchr::memchr_iter` 找 LF，CRLF 仍按契约回看 |
 | avx2 | AVX2，32 字节一组，4 组展开；不对齐的头和不足 32 字节的尾用标量。没有 AVX2 时回退标量 |
-| dispatch | `OnceLock` 检测一次。本机有 AVX2，之后调用 avx2 内循环，不再检测 |
-| detect-every-call | 每次调用都执行 `is_x86_feature_detected!("avx2")`，再走同一条热路径 |
+| avx512bw | 每次比较 64 个字节，掩码给出 LF 下标，不足 64 字节的尾部由标量处理 |
+| dispatch | `OnceLock` 缓存硬件选择。支持 AVX-512BW 与 AVX2 时，单次输入至少 64 MiB 走宽路径，更小输入走 AVX2 |
+| detect-every-call | 每次调用重新选择 CPU 路径，再按相同规则处理输入 |
 
 输入是 `SEED_BENCH`、`Newline::Mixed`。8MiB 平均行长 72.3 字节，116102 行。8MiB 报的是 3 轮（每轮热身 3 次、计时 20 次）的中位耗时。64MiB 热身 1 次、计时 3 次。`taskset -c 0`。
 
-## 关键数字
+## i5-14500 历史测量
 
 8MiB 吞吐（MiB/s），括号里是 20 次合计耗时的最小 / 中位 / 最大：
 
@@ -30,7 +31,7 @@
 
 ## 采用谁
 
-`scan_dispatch` 调用 AVX2 内循环（无 AVX2 时标量）。
+这台 i5-14500 使用 AVX2 内循环。缺少 AVX2 的目标使用标量。
 
 8MiB 上 avx2 比 memchr 高约 62%（13135 / 8089）。两边的三轮耗时没有重叠，avx2 自己的波动只有大约 0.17 ms，不是噪声。标量大约只有 avx2 的六分之一。
 
@@ -64,4 +65,12 @@ cmp byte ptr [rdx+idx-1], 13
 
 第一版 4 路展开会把还没用完的 YMM 用 `vmovdqu [rsp+…]` 溢出，因为位扫描插进了后面的 `vpmovmskb`。现在先把四个掩码钉进通用寄存器再扫描，热循环里没有 YMM 溢出。`vzeroupper` 只出现在 `Vec` 扩容那条冷路径上。`vpbroadcastb` 仍在 128 字节循环里，每 128 字节一条。
 
-没有再加手写汇编候选。剩下能抠的是循环内那条广播，以及每行的 `rep bsf`、回看 CR、容量检查和三次存储。存储是输出本身，手写序列去不掉。这些相对 8MiB 上 avx2 自己 0.17 ms 的波动，以及和 memchr 之间大约 7 ms 的差距，都不够单独做成一条候选。没有把汇编放进结果表，也没有让它当 `scan_dispatch`。
+i5-14500 上的这轮没有再加手写汇编候选。剩下能抠的是循环内那条广播，以及每行的 `rep bsf`、回看 CR、容量检查和三次存储。存储是输出本身，手写序列去不掉。这些相对 8MiB 上 avx2 自己 0.17 ms 的波动，以及和 memchr 之间大约 7 ms 的差距，都不够单独做成一条候选。没有把汇编放进结果表，也没有让它当 `scan_dispatch`。
+
+## Xeon Platinum 8573C 的 AVX-512BW 分派
+
+在 CPU 0 上用 Rust 1.85.1 编译并以 AB、BA、AB、BA 顺序复测。每对使用同一份包含 LF 的数据，先与标量逐行、逐状态比较，再复用输出向量计时。16 B 到 4 KiB 输入覆盖起始地址模 64 等于 0、1、31。64 MiB 的四轮中，AVX2 用时与 AVX-512BW 用时之比为 1.09 至 1.36，中位数 1.19；8 MiB 有一轮 AVX2 更快。64 B 整块有收益，但相邻长度的标量尾部使优势变化。
+
+在同时支持 AVX2 与 AVX-512BW 的目标上，`scan_dispatch` 仅当**本次传入的切片**达到 64 MiB 时使用宽扫描。组合流水线每次传入 1 MiB，仍走 AVX2。64 MiB 以上属于基于当前测量的保守外推，其他 CPU 型号需要单独复测。64 位 LF 掩码的所有位与 0 至 63 字节尾部均有裁判验证。AVX2 和标量回退分别通过 QEMU Haswell 及 Core 2、Nehalem CPU 模型检查。
+
+原始数据在 [review/isa](../../review/isa/) 的 `scan-focus-1.json` 至 `scan-focus-4.json`。可用 `LOGBAT_SCAN_AB=ab` 或 `ba` 选择顺序，`LOGBAT_SCAN_REPORT` 指定输出文件，运行 `cargo bench -p logbat-scan --bench scan --locked`。

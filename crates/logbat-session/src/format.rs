@@ -115,6 +115,28 @@ impl LogFormat {
         )
     }
 
+    pub(crate) fn named(&self) -> crate::backend::NamedFormat {
+        use crate::backend::{FormatSpec, NamedFormat};
+        let spec = match &self.kind {
+            Kind::Plain => FormatSpec::plain(),
+            Kind::Threadtime => FormatSpec::threadtime(),
+            Kind::AndroidStudio => FormatSpec::android_studio(),
+            Kind::LogcatTime => FormatSpec::logcat_time(),
+            Kind::Split(_) => FormatSpec::regex(
+                &self.name,
+                r"\s+",
+                self.columns.len(),
+                self.level_column,
+                self.pid_column,
+            ),
+        };
+        let mut format = NamedFormat::new(spec, self.columns.clone());
+        if let Kind::Split(separators) = &self.kind {
+            format.legacy_separators = Some(separators.clone());
+        }
+        format
+    }
+
     pub fn columns_of(&self, line: &[u8]) -> (Vec<String>, Option<u8>, Option<u32>) {
         match &self.kind {
             Kind::Plain => (vec![String::from_utf8_lossy(line).into_owned()], None, None),

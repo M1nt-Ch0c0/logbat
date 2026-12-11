@@ -1,0 +1,875 @@
+{
+  "scope": "local HTTP → Rust process; Linux; adb fixture subprocess; user input, native UI and physical devices separately assessed",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "bridge_sha256": "fa63f4c6d5cba260d9fa74cf682828bbbf7864c2e999537b9fb67ba23d8d857b",
+  "fixtures": {
+    "TRG-01-stream.log": "a770e07ed7bb14e0063e74c10aa7f3bf3b18d6be6f88e36af6a2987d0f0ad7fb",
+    "TRG-02-stream.log": "a770e07ed7bb14e0063e74c10aa7f3bf3b18d6be6f88e36af6a2987d0f0ad7fb",
+    "TRG-03-stream.log": "17b994436c27093aa84d43d0eab1ffaf0403dcf53a49894e2b7ab869c8ed063f",
+    "a.log": "0967115f2813a3541eaef77de9d9d5773f1c0c04314b0bbfe4ff3b3b1c55b5d5",
+    "action-observed.txt": "04d540922ee4c86ca1c488ee84bd212f8ec5deceb222eef48701938a669394c3",
+    "append.log": "530311f54c1cb10ce7c7ef0ff1f63dd8851e733cdce0edda569c9536d340a31e",
+    "b.log": "0c62f876ef1dea830de9f32c2f4b46dd6d74d50d15896e09ef5a2fcd4ac7e1d7",
+    "bare-cr.log": "831fce8468409627a302b4aa1044bd8b78890a9f472354ceefe4e0c73909b9b9",
+    "custom adb": "0bd0fdaf69294b3ea3977412f3a87663fde9b9c4e5cf476dbf730cdd29791560",
+    "custom.log": "51f0e39a3b4bf2159345d444fbaaa76fb76da45d1a5c1161a63de36e5f35623d",
+    "empty.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "half line.log": "6a5d032c2a5e691f918a2d8425a55a41853bb9968db887b207213f5df06e1783",
+    "long.log": "dec587781e828dd15141c76c5360233da9b982947fc492c94d6540c95e07e2dd",
+    "mixed.bin": "8e5648c28522c7365af0d78f1359bef369fd2bb4690fdd7fce39112e1217b1f9",
+    "observe-action": "ba7529116e4c3206aafc547beb74d02d44b63fc8fbe043ffe460f60376be27ea",
+    "old-follow.log": "9b0d2e8476cf7fd60e6d9a8f2e2433756123734cb5465dd996e4bb3a4ace959d",
+    "rotate.log": "7c447aa2524264a3e24df73a6fddd8db360840f895bcb5e54d643c18de26a8ae",
+    "rotate.old": "2f2ce4d27fe3a6586f04f57228cf6c2b945f4dad2df0df9345c1add83e052a5e",
+    "script.py": "5085a586968c7654bd2e30f97a5d5d338d6b35b2404be4640639623583b2eb92",
+    "six.log": "819927cf02a099b85bdc5d53f4c89ccf4b0ae53af3fe8c7c55eb0d1b64c8fdf3",
+    "studio.log": "3d519e6de6b44ae44cf2de0505fbc114575ad6c8286aff0601ccbef0334ff21b",
+    "tags.log": "5725a25679ab68873b902735dcad21e399d2d2ae6f97e185ccb3f12c1a91430d",
+    "time.log": "1d32956aeba377cf35b6c476e07b2beb77c6fed365b5782ecfb08329a3740c38",
+    "trig-source.log": "eaabe9ae8f239d8a69728f74d9a3b36a1c5f3de52ba9f7aa0f3e8f0cfe82bcfb",
+    "upstream.log": "3aabd7ce89c53736e21c7ebe7df2e90fe694a6089344bc95fca0385a384fe0f5",
+    "带 空格.stamp": "c96c6d5be8d08a12e7b5cdc1b207fa6b2430974c86803d8891675e76fd992c20"
+  },
+  "scenarios": {
+    "E2E-01": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "E2E-02": {
+      "status": "partial",
+      "observed": {
+        "reopenedVolumeRows": [
+          2,
+          2,
+          1
+        ],
+        "verifiedUID": 10123
+      }
+    },
+    "E2E-03": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "E2E-04": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "E2E-05": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "FILE-01": {
+      "status": "pass",
+      "observed": {
+        "counts": [
+          78,
+          11,
+          33,
+          45
+        ]
+      }
+    },
+    "FILE-02": {
+      "status": "partial",
+      "observed": "six → append → empty checked as independent sessions"
+    },
+    "FILE-03": {
+      "status": "partial",
+      "observed": "6 prior + path marker + appended line"
+    },
+    "FILE-04": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-05": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-07": {
+      "status": "partial",
+      "observed": "source boundary keeps two unterminated records distinct"
+    },
+    "FMT-01": {
+      "status": "partial",
+      "observed": [
+        "timeout reach",
+        "broken row"
+      ]
+    },
+    "FMT-02": {
+      "status": "pass",
+      "observed": {
+        "firstBytes": 1048576,
+        "last": "after"
+      }
+    },
+    "FMT-03": {
+      "status": "partial",
+      "observed": {
+        "studio": [
+          "1351-2455",
+          "Test0",
+          "keep  spaces"
+        ],
+        "time": [
+          "1376",
+          "Test0",
+          "keep  spaces"
+        ]
+      }
+    },
+    "FMT-04": {
+      "status": "pass",
+      "observed": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ]
+    },
+    "FMT-05": {
+      "status": "pass",
+      "observed": {
+        "parsed": [
+          [
+            "0",
+            "0",
+            "Team Tag]}",
+            "spaced tag"
+          ],
+          [
+            "0",
+            "0",
+            "",
+            "empty tag"
+          ]
+        ],
+        "previewTotal": 4
+      }
+    },
+    "FMT-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FMT-07": {
+      "status": "partial",
+      "observed": {
+        "retained": [
+          1
+        ],
+        "invalidDelimiter": "["
+      }
+    },
+    "FLT-01": {
+      "status": "pass",
+      "observed": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          3
+        ],
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ]
+    },
+    "FLT-02": {
+      "status": "partial",
+      "observed": [
+        0
+      ]
+    },
+    "FLT-03": {
+      "status": "partial",
+      "observed": [
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          2,
+          3,
+          4,
+          5
+        ],
+        [],
+        [
+          0
+        ],
+        [
+          3
+        ]
+      ]
+    },
+    "FLT-04": {
+      "status": "pass",
+      "observed": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        [
+          1,
+          3,
+          5
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ]
+    },
+    "FLT-05": {
+      "status": "partial",
+      "observed": [
+        [],
+        [
+          2
+        ],
+        [
+          2
+        ]
+      ]
+    },
+    "FLT-06": {
+      "status": "partial",
+      "observed": [
+        [
+          4
+        ],
+        [],
+        [
+          0,
+          1
+        ],
+        []
+      ]
+    },
+    "FLT-07": {
+      "status": "pass",
+      "observed": {
+        "retained": [
+          3
+        ],
+        "recovery": [
+          4,
+          3
+        ]
+      }
+    },
+    "FLT-08": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-09": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-10": {
+      "status": "pass",
+      "observed": {
+        "retained": [
+          0,
+          1
+        ],
+        "recovery": [
+          4,
+          3
+        ]
+      }
+    },
+    "FLT-11": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-01": {
+      "status": "pass",
+      "observed": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          2
+        ],
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    "NAV-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-03": {
+      "status": "partial",
+      "observed": [
+        2,
+        null
+      ]
+    },
+    "NAV-04": {
+      "status": "partial",
+      "observed": [
+        1,
+        null,
+        0
+      ]
+    },
+    "NAV-05": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "OUT-01": {
+      "status": "pass",
+      "observed": {
+        "filteredMessageBytes": 29,
+        "fullRows": 6
+      }
+    },
+    "OUT-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "OUT-03": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "OUT-04": {
+      "status": "pass",
+      "observed": {
+        "sourceSha256": "8e5648c28522c7365af0d78f1359bef369fd2bb4690fdd7fce39112e1217b1f9"
+      }
+    },
+    "CFG-01": {
+      "status": "partial",
+      "observed": "closed source token reopened"
+    },
+    "CFG-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-03": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-04": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-05": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "LIVE-01": {
+      "status": "pass",
+      "observed": {
+        "secondLineIds": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "export": "one\\ntwo\\r\\nthree"
+      }
+    },
+    "LIVE-02": {
+      "status": "pass",
+      "observed": {
+        "rows": [
+          "old-A",
+          "new-B",
+          "C",
+          "D"
+        ],
+        "generations": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "changes": [
+          "rotated",
+          "truncated",
+          "rewritten"
+        ],
+        "sourceExports": 4
+      }
+    },
+    "LIVE-03": {
+      "status": "pass",
+      "observed": {
+        "pausedOffset": 212,
+        "finalRows": 20,
+        "equalBytes": 1060
+      }
+    },
+    "LIVE-04": {
+      "status": "pass",
+      "observed": {
+        "exitCode": 7,
+        "retained": [
+          "partial"
+        ],
+        "missingExecutableReported": true
+      }
+    },
+    "LIVE-05": {
+      "status": "pass",
+      "observed": {
+        "oldChildExited": true,
+        "differentNewPid": true,
+        "sourceKeyBefore": [
+          "1",
+          1
+        ],
+        "sourceKeyAfter": [
+          "2",
+          1
+        ],
+        "pathArg": "带 空格.stamp"
+      }
+    },
+    "LIVE-06": {
+      "status": "partial",
+      "observed": [
+        [
+          "old",
+          "late-old"
+        ],
+        [
+          "new"
+        ],
+        [
+          "new-line"
+        ]
+      ]
+    },
+    "ADB-01": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-02": {
+      "status": "partial",
+      "observed": {
+        "executable": "custom adb",
+        "device": "CUSTOM"
+      }
+    },
+    "ADB-03": {
+      "status": "partial",
+      "observed": {
+        "reopenedVolumeRows": [
+          2,
+          2,
+          1
+        ],
+        "verifiedUID": 10123
+      }
+    },
+    "ADB-04": {
+      "status": "partial",
+      "observed": {
+        "both": [
+          "uid10123 pid101",
+          "uid10123 pid202",
+          "uid10123 pid203 :worker",
+          "uid10124 pid333"
+        ],
+        "selectedOther": [
+          "uid10124 pid333"
+        ]
+      }
+    },
+    "ADB-05": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-06": {
+      "status": "partial",
+      "observed": {
+        "unavailableRejected": true,
+        "manuallyRediscovered": true
+      }
+    },
+    "ADB-07": {
+      "status": "partial",
+      "observed": {
+        "scopedProcesses": [
+          [
+            101,
+            "com.example.audit"
+          ],
+          [
+            203,
+            "com.example.audit:worker"
+          ]
+        ],
+        "offlinePid101": null,
+        "slowPsMs": 1000,
+        "concurrentStopMs": 3.9
+      }
+    },
+    "ADB-08": {
+      "status": "partial",
+      "observed": {
+        "verifiedLogcatArguments": [
+          "-v threadtime",
+          "-v time",
+          "-v threadtime"
+        ],
+        "sourceCount": 3,
+        "markers": [
+          "FIRST",
+          "SECOND",
+          "THIRD"
+        ],
+        "offline": {
+          "studio": [
+            "1351-2455",
+            "Test0",
+            "keep  spaces"
+          ],
+          "time": [
+            "1376",
+            "Test0",
+            "keep  spaces"
+          ]
+        }
+      }
+    },
+    "CAP-01": {
+      "status": "partial",
+      "observed": [
+        2,
+        1
+      ]
+    },
+    "CAP-02": {
+      "status": "pass",
+      "observed": [
+        [],
+        [
+          1
+        ],
+        [
+          2
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          1
+        ],
+        [
+          5
+        ]
+      ]
+    },
+    "CAP-03": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "CAP-04": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "CAP-05": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-01": {
+      "status": "partial",
+      "observed": {
+        "jobs": [
+          1,
+          2
+        ],
+        "rules": 1,
+        "action": "record"
+      }
+    },
+    "TRG-02": {
+      "status": "partial",
+      "observed": {
+        "jobs": [
+          2,
+          2
+        ],
+        "rules": 1,
+        "action": "record"
+      }
+    },
+    "TRG-03": {
+      "status": "partial",
+      "observed": {
+        "desktopJobsPerRule": [
+          1,
+          0
+        ],
+        "action": "record"
+      }
+    },
+    "TRG-04": {
+      "status": "partial",
+      "observed": {
+        "actions": 1,
+        "written": "called"
+      }
+    },
+    "TRG-05": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-06": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-07": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "UI-01": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-02": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-03": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-04": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-05": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-06": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-07": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-08": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-09": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-10": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-11": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-12": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "OS-01": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "OS-02": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "OS-03": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "OS-04": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-01": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-02": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-03": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-04": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-05": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-06": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-07": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-08": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "API-01": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-02": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-03": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-04": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-05": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-06": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-07": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-08": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-09": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-10": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-11": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-01": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-02": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-03": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-04": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-05": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-06": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-01": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-02": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-03": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-04": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-05": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-06": {
+      "status": "not_run",
+      "definition": "session.md"
+    }
+  }
+}

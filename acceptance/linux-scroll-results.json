@@ -1,0 +1,535 @@
+{
+  "scope": "Linux headless Chromium through client/serve.py; observed DOM and downloaded or clipboard text. Not macOS/Windows physical input timings.",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "bridge_sha256": "46cdd13da05c899e143aa9b7359f08a592c1b5106ed62b0d453be2fac0232af4",
+  "scenarios": {
+    "E2E-01": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "E2E-02": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "E2E-03": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "E2E-04": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "E2E-05": {
+      "status": "not_run",
+      "definition": "README.md"
+    },
+    "FILE-01": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-03": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-04": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-05": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FILE-07": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FMT-01": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FMT-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FMT-03": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FMT-04": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FMT-05": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FMT-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FMT-07": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-01": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-03": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-04": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-05": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-07": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-08": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-09": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-10": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "FLT-11": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-01": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-03": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-04": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-05": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "NAV-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "OUT-01": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "OUT-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "OUT-03": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "OUT-04": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-01": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-02": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-03": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-04": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-05": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "CFG-06": {
+      "status": "not_run",
+      "definition": "viewer.md"
+    },
+    "LIVE-01": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "LIVE-02": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "LIVE-03": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "LIVE-04": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "LIVE-05": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "LIVE-06": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-01": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-02": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-03": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-04": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-05": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-06": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-07": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "ADB-08": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "CAP-01": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "CAP-02": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "CAP-03": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "CAP-04": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "CAP-05": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-01": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-02": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-03": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-04": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-05": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-06": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "TRG-07": {
+      "status": "not_run",
+      "definition": "capture.md"
+    },
+    "UI-01": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-02": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-03": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-04": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-05": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-06": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-07": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-08": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-09": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-10": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-11": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "UI-12": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "OS-01": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "OS-02": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "OS-03": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "OS-04": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-01": {
+      "status": "partial",
+      "observed": {
+        "fileRows": 400000,
+        "firstVisibleMs": 1984.99,
+        "jumpMs": 343.02,
+        "renderedRows": 168
+      },
+      "operations": {
+        "open HTTP 200": 1,
+        "page HTTP 200": 6,
+        "prefsGet HTTP 200": 1,
+        "startupFiles HTTP 200": 1
+      }
+    },
+    "PERF-02": {
+      "status": "partial",
+      "observed": [
+        {
+          "rows": 400000,
+          "frameIntervals": {
+            "count": 1020,
+            "p95Ms": 66.7,
+            "maxMs": 266.7,
+            "over100ms": 19
+          },
+          "submitToVerifiedRowAndNeighbors": {
+            "count": 100,
+            "p95Ms": 387.69,
+            "maxMs": 781.32,
+            "over100ms": 98
+          },
+          "seed": 119
+        },
+        {
+          "rows": 1000000,
+          "frameIntervals": {
+            "count": 1569,
+            "p95Ms": 33.3,
+            "maxMs": 200,
+            "over100ms": 6
+          },
+          "submitToVerifiedRowAndNeighbors": {
+            "count": 100,
+            "p95Ms": 191.69,
+            "maxMs": 360.21,
+            "over100ms": 48
+          },
+          "seed": 119
+        }
+      ],
+      "operations": {
+        "close HTTP 200": 2,
+        "open HTTP 200": 2,
+        "page HTTP 200": 3003,
+        "prefsGet HTTP 200": 1,
+        "prefsSet HTTP 200": 2,
+        "startupFiles HTTP 200": 1
+      }
+    },
+    "PERF-03": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-04": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-05": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-06": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-07": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "PERF-08": {
+      "status": "not_run",
+      "definition": "desktop.md"
+    },
+    "API-01": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-02": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-03": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-04": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-05": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-06": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-07": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-08": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-09": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-10": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "API-11": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-01": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-02": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-03": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-04": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-05": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "STORE-06": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-01": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-02": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-03": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-04": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-05": {
+      "status": "not_run",
+      "definition": "session.md"
+    },
+    "ARC-06": {
+      "status": "not_run",
+      "definition": "session.md"
+    }
+  }
+}

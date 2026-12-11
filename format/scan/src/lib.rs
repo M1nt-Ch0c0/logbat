@@ -156,7 +156,7 @@ fn cut_line(kind: &Kind, level_at: Option<usize>, pid_at: Option<usize>, line: &
         .and_then(|field| level_byte(field));
     let pid = pid_at
         .and_then(|idx| fields.get(idx))
-        .and_then(|field| field.parse::<u32>().ok());
+        .and_then(|field| logbat_format::parse_pid(field));
     Row { fields, level, pid }
 }
 

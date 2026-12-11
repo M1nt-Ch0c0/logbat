@@ -11,14 +11,16 @@ const THREADTIME: &str = r"\s+:\s+|:?\s+";
 const STUDIO: &str = r"\s+";
 const LOGCAT_TIME: &str = r"/|\s+\(\s+|\s+\(|\(\s+|\(|\s+|\)?:?\s+";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Split {
     Plain,
     Regex { pattern: String, columns: usize },
     Steps { patterns: Vec<String> },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FormatSpec {
     pub name: String,
     pub split: Split,
@@ -130,12 +132,18 @@ enum CompiledSplit {
 }
 
 pub struct Compiled {
+    threadtime_columns: Option<usize>,
     split: CompiledSplit,
     level_at: Option<usize>,
     pid_at: Option<usize>,
 }
 
 pub fn compile(spec: &FormatSpec) -> Result<Compiled, String> {
+    compile_limited(spec, None)
+}
+
+/// Limit the compiled program and DFA cache when the caller owns a storage budget.
+pub fn compile_limited(spec: &FormatSpec, limit: Option<usize>) -> Result<Compiled, String> {
     let split = match &spec.split {
         Split::Plain => CompiledSplit::Plain,
         Split::Regex { pattern, columns } => {
@@ -143,7 +151,7 @@ pub fn compile(spec: &FormatSpec) -> Result<Compiled, String> {
                 return Err("column count is 0".into());
             }
             CompiledSplit::Regex {
-                re: compile_one(pattern)?,
+                re: compile_one(pattern, limit)?,
                 columns: *columns,
             }
         }
@@ -153,20 +161,28 @@ pub fn compile(spec: &FormatSpec) -> Result<Compiled, String> {
             }
             let mut res = Vec::with_capacity(patterns.len());
             for pattern in patterns {
-                res.push(compile_one(pattern)?);
+                res.push(compile_one(pattern, limit)?);
             }
             CompiledSplit::Steps { res }
         }
     };
     Ok(Compiled {
+        threadtime_columns: match &spec.split {
+            Split::Regex { pattern, columns } if pattern == THREADTIME => Some(*columns),
+            _ => None,
+        },
         split,
         level_at: spec.level_at,
         pid_at: spec.pid_at,
     })
 }
 
-fn compile_one(pattern: &str) -> Result<Regex, String> {
-    let re = regex::RegexBuilder::new(pattern)
+fn compile_one(pattern: &str, limit: Option<usize>) -> Result<Regex, String> {
+    let mut builder = regex::RegexBuilder::new(pattern);
+    if let Some(bytes) = limit {
+        builder.size_limit(bytes / 2).dfa_size_limit(bytes / 2);
+    }
+    let re = builder
         .unicode(false)
         .build()
         .map_err(|err| err.to_string())?;
@@ -197,8 +213,128 @@ pub fn split_line(compiled: &Compiled, line: &[u8]) -> Row {
     let pid = compiled
         .pid_at
         .and_then(|idx| fields.get(idx))
-        .and_then(|field| field.parse().ok());
+        .and_then(|field| parse_pid(field));
     Row { fields, level, pid }
+}
+
+/// Metadata for a physical row. On invalid UTF-8 the sole field spans the raw
+/// bytes. Its display text uses UTF-8 replacement, just like `split_line`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldMetadata {
+    pub level: Option<u8>,
+    pub pid: Option<u32>,
+    pub valid_utf8: bool,
+}
+
+impl Compiled {
+    /// Emit field ranges relative to the beginning of this line, without allocating strings.
+    pub fn visit_fields(
+        &self,
+        line: &[u8],
+        mut field: impl FnMut(std::ops::Range<usize>),
+    ) -> FieldMetadata {
+        let mut meta = FieldMetadata {
+            level: None,
+            pid: None,
+            valid_utf8: false,
+        };
+        let Ok(text) = std::str::from_utf8(line) else {
+            field(0..line.len());
+            return meta;
+        };
+        meta.valid_utf8 = true;
+        let mut column = 0;
+        let mut emit = |range: std::ops::Range<usize>| {
+            if self.level_at == Some(column) {
+                meta.level = level_byte(&text[range.clone()]);
+            }
+            if self.pid_at == Some(column) {
+                meta.pid = parse_pid(&text[range.clone()]);
+            }
+            column += 1;
+            field(range);
+        };
+        let mut start = 0;
+        if let Some(columns) = self.threadtime_columns {
+            for _ in 1..columns {
+                let Some((a, b)) = find_threadtime(line, start) else {
+                    break;
+                };
+                emit(start..a);
+                start = b;
+            }
+            emit(start..text.len());
+            return meta;
+        }
+        match &self.split {
+            CompiledSplit::Plain => {}
+            CompiledSplit::Regex { re, columns } => {
+                for hit in re.find_iter(text).take(*columns - 1) {
+                    emit(start..hit.start());
+                    start = hit.end();
+                }
+            }
+            CompiledSplit::Steps { res } => {
+                for re in res {
+                    let Some(hit) = re.find(&text[start..]) else {
+                        // An unmatched step yields the remaining field twice.
+                        emit(start..text.len());
+                        break;
+                    };
+                    emit(start..start + hit.start());
+                    start += hit.end();
+                }
+            }
+        }
+        emit(start..text.len());
+        meta
+    }
+}
+
+#[inline(always)]
+fn is_ws(b: u8) -> bool {
+    b == b' ' || b.wrapping_sub(b'\t') <= (b'\r' - b'\t')
+}
+
+fn find_threadtime(bytes: &[u8], mut i: usize) -> Option<(usize, usize)> {
+    let n = bytes.len();
+    while i < n {
+        let c = bytes[i];
+        if is_ws(c) {
+            let start = i;
+            i += 1;
+            while i < n && is_ws(bytes[i]) {
+                i += 1;
+            }
+            if let Some(end) = colon_ws(bytes, i) {
+                return Some((start, end));
+            }
+            return Some((start, i));
+        }
+        if c == b':' {
+            if let Some(end) = colon_ws(bytes, i) {
+                return Some((i, end));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 从 `i` 起是 `:` 且后面至少一个空白时，返回这段结尾。
+#[inline(always)]
+fn colon_ws(bytes: &[u8], i: usize) -> Option<usize> {
+    if i < bytes.len() && bytes[i] == b':' {
+        let mut k = i + 1;
+        if k < bytes.len() && is_ws(bytes[k]) {
+            k += 1;
+            while k < bytes.len() && is_ws(bytes[k]) {
+                k += 1;
+            }
+            return Some(k);
+        }
+    }
+    None
 }
 
 fn split_regex(re: &Regex, line: &str, columns: usize) -> Vec<String> {
@@ -229,6 +365,14 @@ fn split_steps(res: &[Regex], line: &str) -> Vec<String> {
     }
     out.push(rest.to_string());
     out
+}
+
+/// Parse an unsigned decimal PID. Rust's integer parser also accepts a leading plus.
+pub fn parse_pid(field: &str) -> Option<u32> {
+    if !field.as_bytes().first()?.is_ascii_digit() {
+        return None;
+    }
+    field.parse().ok()
 }
 
 fn level_byte(field: &str) -> Option<u8> {
@@ -383,6 +527,13 @@ pub fn check_format<F: Formats>() -> Result<(), String> {
         Some(b'I'),
         None,
     )?;
+
+    let mut ids = F::open();
+    ids.set_format(&FormatSpec::regex("pid", ":", 2, None, Some(0)))?;
+    for (i, (text, expected)) in [("+12", None), ("0007", Some(7)), ("4294967296", None)].iter().enumerate() {
+        ids.append(text.as_bytes());
+        expect_row(&ids.columns(i)?, &[*text], None, *expected)?;
+    }
 
     let mut missed = F::open();
     missed.append(b"abc");

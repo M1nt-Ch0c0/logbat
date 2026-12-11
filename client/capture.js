@@ -1,0 +1,345 @@
+// Live sources are owned by Rust. Only the current status and file links live here.
+(() => {
+  const ui = () => window.logbatClient;
+  const el = id => document.getElementById(id);
+  const esc = value => ui().escapeHTML(value);
+  const actionButton = (label, command, style='plain') =>
+    '<button type="button" class="'+style+'" data-capture="'+command+'">'+esc(label)+'</button>';
+  const sources = new Map();
+  const nextRules = [];
+  let commands=[];
+  let confirmedCommand=null;
+  let triggerSession = null;
+  let statusSession = null;
+  let packageRevision = 0;
+  let validatedDevice = null;
+  const terminal = state => ['finished','failed','stopped'].includes(state);
+
+  async function configure(kind) {
+    statusSession = null;
+    const config=await ui().api('captureConfig');
+    const titles = {adb:'设备采集', command:'命令输入', file:'跟随本地文件'};
+    const fields = {
+      adb:'<label class="field"><span>adb 可执行文件</span><input type="text" id="adbProgram" value="'+esc(config.adbPath)+'"></label>'+actionButton('刷新设备','scanDevices')+'<label class="field"><span>设备</span><select id="liveSerial"></select></label><label class="field"><span>应用范围</span><select id="livePackage" multiple size="4"></select></label><label><input type="checkbox" id="autoReconnect"> 断开后自动重连此设备</label>',
+      command:'<label class="field"><span>可执行程序</span><input id="liveProgram" type="text"></label><label class="field"><span>参数（每行一个）</span><textarea id="liveArgs" class="expr" rows="3"></textarea></label>',
+      file:'<label class="field"><span>本机文件路径</span><input id="livePath" type="text"></label>'
+    };
+    const body = '<div id="liveConfig" data-kind="'+kind+'">'+fields[kind]+(kind==='file'?'':'<div class="two"><label class="field"><span>保存目录</span><input type="text" id="liveDir" value="'+esc(config.directory)+'"></label><label class="field"><span>目录前缀</span><input type="text" id="livePrefix" value="logbat"></label></div><label class="field"><span>每卷行数（0 为单卷）</span><input id="livePart" type="number" min="0" value="100000"></label>')+'<p id="liveError" role="status"></p></div>';
+    ui().showDialog(titles[kind], '采集 / 来源', body, actionButton('开始','start','primary'));
+    if(kind==='adb') await scanDevices();
+  }
+  function invalidateDevice() {
+    validatedDevice=null;
+    const startButton=document.querySelector('[data-capture=start]');
+    if(startButton) startButton.disabled=true;
+    return ++packageRevision;
+  }
+  async function scanDevices(){
+    const revision=invalidateDevice(),input=el('adbProgram'),path=input.value.trim()||'adb';
+    const current=()=>revision===packageRevision && el('adbProgram')===input;
+    el('liveSerial').replaceChildren();
+    el('livePackage').replaceChildren();
+    el('liveError').textContent='正在读取设备列表…';
+    try {
+      await ui().api('prefsSet',{key:'adbPath',value:path});
+      if(!current())return;
+      const result=await ui().api('devices',{adbPath:path});
+      if(!current())return;
+      el('liveSerial').innerHTML=result.devices.map(d=>'<option value="'+esc(d.serial)+'" '+(d.state==='device'?'':'disabled')+'>'+esc([d.model,d.serial,d.state].filter(Boolean).join(' · '))+'</option>').join('');
+      const available=result.devices.find(d=>d.state==='device');
+      if(!available){el('liveError').textContent='没有可用设备，请检查连接和 USB 调试授权。';return;}
+      el('liveSerial').value=available.serial;
+      await loadPackages();
+    } catch(error) {if(current())report(error);}
+  }
+  async function loadPackages() {
+    const revision=invalidateDevice(),input=el('adbProgram'),path=input.value.trim()||'adb';
+    const select=el('liveSerial'),serial=select.value;
+    const current=()=>revision===packageRevision && el('liveSerial')===select && select.value===serial;
+    el('livePackage').replaceChildren();
+    el('liveError').textContent='正在读取包名与 UID…';
+    try {
+      const result=await ui().api('packages',{serial,adbPath:path});
+      if(!current()) return;
+      el('livePackage').innerHTML='<option value="" selected>全部应用</option>'+result.packages.map(p=>'<option value="'+esc(p.name)+'">'+esc(p.name)+' · UID '+esc(p.uid)+esc((p.processes||[]).map(proc=>' · '+proc.name+' ('+proc.pid+')').join(''))+'</option>').join('');
+      validatedDevice={input,path,serial};
+      el('liveError').textContent=result.processError?'未读取到进程列表：'+result.processError:'';
+      document.querySelector('[data-capture=start]').disabled=false;
+    } catch(error) {if(current())report(error);}
+  }
+
+  async function start() {
+    const kind=el('liveConfig').dataset.kind;
+    const payload={kind,triggers:nextRules.map(r=>({...r})),linesPerPart:Number(el('livePart')?.value||0)};
+    if(kind==='file') payload.path=el('livePath').value;
+    if(kind==='command'){payload.program=el('liveProgram').value.trim();const args=el('liveArgs').value;payload.args=args?args.split(/\r?\n/):[];}
+    if(kind!=='file'){payload.directory=el('liveDir').value;payload.prefix=el('livePrefix').value;}
+    if(kind==='adb'){
+      const device=validatedDevice;
+      if(!device||device.input!==el('adbProgram')||device.path!==(device.input.value.trim()||'adb')||device.serial!==el('liveSerial').value)
+        throw Error('请刷新设备及应用范围');
+      payload.adbPath=device.path;payload.serial=device.serial;payload.packages=Array.from(el('livePackage').selectedOptions,o=>o.value).filter(Boolean);}
+    const reconnect=kind==='adb'&&el('autoReconnect').checked;
+    return openCapture(payload,reconnect);
+  }
+  async function openCapture(payload,reconnect=false,displayName=null) {
+    const kind=payload.kind;
+    const result=await ui().api('captureOpen',payload);
+    const source={session:result.session,name:displayName||result.name,kind,reconnect,interrupted:null,lastGap:null,
+      status:{state:'running',volumes:[],revision:0},timer:0,retryTimer:0,retryDelay:1000,volumeStart:null};
+    sources.set(result.session,source);
+    nextRules.length=0;
+    ui().closeDialog();
+    ui().openSession([{id:null,name:source.name}],result);
+    await poll(source);
+  }
+
+  function cancelReconnect(source) {
+    source.reconnect=false;
+    source.restartEpoch=(source.restartEpoch||0)+1;
+    clearTimeout(source.retryTimer);
+    source.retryTimer=0;
+  }
+  function canReconnect(source) {
+    return source.reconnect && sources.has(source.session) &&
+      ['failed','finished'].includes(source.status.state) && !source.status.pendingBytes;
+  }
+  async function restart(source,automatic=false) {
+    if(!sources.has(source.session)||source.restarting||(automatic&&!canReconnect(source)))return;
+    const epoch=source.restartEpoch||0;
+    source.restarting=true;
+    clearTimeout(source.retryTimer);source.retryTimer=0;
+    try {
+      const result=await ui().api('captureRestart',{session:source.session,revision:source.status.revision});
+      if(!sources.has(source.session)||(source.restartEpoch||0)!==epoch)return;
+      source.restartAt=Date.now();
+      if(automatic)source.retryDelay=Math.min(30000,source.retryDelay*2);
+      source.volumeStart=null;
+      source.status={...source.status,...result};
+      await poll(source);
+    } finally {source.restarting=false;}
+    if(canReconnect(source))scheduleReconnect(source);
+  }
+  function scheduleReconnect(source) {
+    if(!canReconnect(source)||source.retryTimer||source.restarting)return;
+    source.interrupted ||= new Date().toLocaleTimeString();
+    source.retryTimer=setTimeout(async()=>{
+      source.retryTimer=0;
+      try{await restart(source,true);}
+      catch(error){
+        if(!canReconnect(source))return;
+        source.status.error=error.message;
+        source.retryDelay=Math.min(30000,source.retryDelay*2);
+        scheduleReconnect(source);
+        if(statusSession===source.session&&el('liveResult'))renderStatus(source);
+      }
+    },source.retryDelay);
+  }
+  async function poll(source,stop=false) {
+    if(stop)cancelReconnect(source);
+    clearTimeout(source.timer);
+    const revision=(source.pollRevision||0)+1;
+    source.pollRevision=revision;
+    let failed=false;
+    try {
+      const status=await ui().api(stop?'captureStop':'captureStatus',{session:source.session,volumeStart:source.volumeStart});
+      if(!sources.has(source.session)||source.pollRevision!==revision) return;
+      const prior=source.status;source.status=status;
+      if(source.restartAt && (status.offset>0 || (status.state==='running'&&Date.now()-source.restartAt>=10000))){
+        if(source.interrupted){
+          source.lastGap=source.interrupted+' 至 '+new Date().toLocaleTimeString()+'，期间缺失行数未知';
+          source.interrupted=null;
+        }
+        source.retryDelay=1000;source.restartAt=null;
+      }
+      if(source.kind==='adb'&&['failed','finished'].includes(status.state)&&!status.pendingBytes){
+        source.interrupted ||= new Date().toLocaleTimeString();
+        scheduleReconnect(source);
+      }
+      if(prior.total!==status.total||prior.matched!==status.matched||prior.offset!==status.offset)
+        await ui().refresh(source.session,status.total,status.matched);
+      if(statusSession===source.session&&el('liveResult')) renderStatus(source);
+    }catch(err){failed=true;ui().notify(err.message);}
+    finally{
+      if(sources.has(source.session)&&source.pollRevision===revision&&!terminal(source.status.state))
+        source.timer=setTimeout(()=>poll(source),failed?2500:600);
+    }
+  }
+
+  async function lookupProcesses(source,show=false){
+    if(!source||source.kind!=='adb'||source.processLookup)return;
+    source.processLookup=true;
+    try{
+      const result=await ui().api('captureProcesses',{session:source.session});
+      if(!sources.has(source.session))return;
+      source.processes=result.processes;
+      ui().refreshProcesses(source.session);
+      if(show&&statusSession===source.session&&el('liveResult'))renderStatus(source);
+    }finally{source.processLookup=false;}
+  }
+  function selected() {
+    return sources.get(ui().activeSession());
+  }
+  function renderStatus(source) {
+    const status=source.status;
+    const labels={finished:'输入已结束',running:'接收中',failed:'采集失败',paused:'已暂停',blocked:'等待处理',stopped:'已停止'};
+    const rows=(status.volumes||[]).map(v=>'<div class="listrow"><span>'+esc(v.directory)+' / '+esc(v.name)+'</span><span>'+esc(v.bytes)+' B</span><a href="'+esc(v.download)+'" download="'+esc(v.name)+'">下载</a></div>').join('');
+    const actions=[];
+    if(status.state==='blocked')actions.push(actionButton('重试待写入批次','retry'));
+    if(status.state==='paused')actions.push(actionButton('恢复接收','retry'));
+    if(status.state==='running')actions.push(actionButton('暂停接收','pause'));
+    if(!terminal(status.state)||source.reconnect)actions.push(actionButton('停止接收','stop','danger'));
+    if(terminal(status.state)&&!source.reconnect&&!status.pendingBytes)actions.push(actionButton('重新开始','restart'));
+    if(source.kind==='adb'){
+      actions.push(actionButton('刷新进程列表','showProcesses'));
+      if(status.state==='running'){
+        const format=status.logcatFormat==='time'?'threadtime':'time';
+        actions.push(actionButton('切换为 logcat -v '+format,'logcat:'+format));
+      }
+    }
+    if(status.volumeStart>0)actions.push(actionButton('较早分卷','earlier'));
+    if(status.volumeStart+100<status.volumeCount)actions.push(actionButton('较新分卷','later'));
+    const changes={rotated:'文件已轮转',truncated:'文件已截短',rewritten:'文件内容已改写'};
+    const change=changes[status.change];
+    const progress=source.interrupted?'连接中断于 '+source.interrupted+(source.reconnect?'，等待原设备重新连接':''):source.lastGap;
+    el('liveResult').innerHTML='<strong>'+esc(labels[status.state]||status.state)+'</strong><p>'+esc(source.name)+' · 已读 '+esc(status.offset||0)+' 字节</p>'+(change?'<p>'+esc(change)+' · 第 '+esc(status.generation)+' 代</p>':'')+(progress?'<p>'+esc(progress)+'</p>':'')+(status.error?'<p class="error">'+esc(status.error)+'</p>':'')+(status.directory?'<p class="hint">采集目录　'+esc(status.directory)+'</p>':'')+actions.join(' ')+(source.processes?'<details><summary>设备进程（'+source.processes.length+'）</summary>'+source.processes.map(p=>'<div class="listrow"><span>'+esc(p.name)+'</span><span>'+esc(p.user)+' · PID '+esc(p.pid)+'</span></div>').join('')+'</details>':'')+rows;
+  }
+  function showStatus(source) {
+    if(!source){ui().notify('请先选择采集任务的标签页');return;}
+    statusSession=source.session;
+    ui().showDialog('采集状态','采集 / '+source.name,'<div id="liveResult"></div>',actionButton('完成','dismiss'));
+    renderStatus(source);
+  }
+  async function triggerDialog(session=ui().activeSession()) {
+    triggerSession=session;
+    const state=session?await ui().api('triggers',{session}):{rules:nextRules,jobs:[]};
+    const rules=state.rules.map((r,i)=>'<div class="listrow"><span>'+esc(r.name)+'<small>'+esc(r.pattern)+'</small></span><span>'+
+      (session?actionButton(r.on?'停用':'启用','toggleRule:'+r.id+':'+(r.on?'0':'1')):'')+
+      actionButton('删除','removeRule:'+(session?r.id:i))+'</span></div>').join('');
+    const jobs=state.jobs.slice(-12).map(j=>'<div class="listrow"><b>原行 '+esc(j.row)+'</b><span>'+esc(j.state)+' '+esc(j.error||'')+'</span></div>').join('');
+    ui().showDialog('触发器',session?'工具 / 当前来源':'工具 / 下次采集',
+      '<div id="triggerForm">'+(session?'':'<p class="hint">规则在下次开始采集时生效。</p>')+rules+
+      '<label class="field"><span>名称</span><input id="ruleName" type="text"></label>'+
+      '<label class="field"><span>正则表达式</span><input id="rulePattern" class="expr" type="text"></label>'+
+      '<label><input id="ruleOnce" type="checkbox" checked> 仅触发一次</label>'+
+      '<label class="field"><span>命中动作</span><select id="ruleAction"><option value="record">记录匹配行</option><option value="shell">执行命令</option></select></label>'+
+      '<label class="field" id="ruleCommandField" hidden><span>命令</span><input id="ruleCommand" type="text"></label>'+
+      '<div class="insSection">最近执行记录</div>'+jobs+'<div id="liveError" role="status"></div></div>',
+      actionButton('添加规则','createRule','primary')+actionButton('完成','dismiss'));
+  }
+  async function loadCommands() {
+    const prefs=await ui().api('prefsGet',{key:'commands'});
+    commands=Array.isArray(prefs.values.commands)?prefs.values.commands:[];
+    let toolbar=el('savedCommandTools');
+    if(!toolbar){
+      toolbar=document.createElement('div');
+      toolbar.id='savedCommandTools';toolbar.className='tg';
+      document.querySelector('.toolstrip').appendChild(toolbar);
+    }
+    const pinned=commands.filter(c=>c.pinned);
+    toolbar.hidden=pinned.length===0;
+    toolbar.innerHTML=pinned.map(c=>'<button type="button" class="toolicon" data-capture="runCommand:'+esc(c.id)+'" aria-label="'+esc(c.name)+'" title="'+esc(c.name)+'">'+ui().icon('Terminal')+'</button>').join('');
+  }
+  async function commandDialog(editId=null) {
+    await loadCommands();
+    const editing=commands.find(c=>c.id===editId);
+    const list=commands.map(c=>'<div class="listrow"><span>'+esc(c.name)+'</span><span>'+actionButton('运行','runCommand:'+c.id)+actionButton('编辑','editCommand:'+c.id)+actionButton('删除','deleteCommand:'+c.id)+'</span></div>').join('');
+    const fields='<label class="field"><span>名称</span><input id="cmdName" value="'+esc(editing?.name||'')+'"></label><label class="field"><span>可执行程序</span><input id="cmdProgram" value="'+esc(editing?.program||'')+'"></label><label class="field"><span>参数（每行一个）</span><textarea id="cmdArgs" rows="3">'+esc((editing?.args||[]).join('\n'))+'</textarea></label><label><input type="checkbox" id="cmdPinned" '+(editing?.pinned?'checked':'')+'> 固定到工具栏</label><p id="liveError" role="status"></p>';
+    ui().showDialog('常用命令','工具',list+fields,actionButton('保存命令','saveCommand:'+(editing?.id||''),'primary')+actionButton('完成','dismiss'));
+  }
+  async function editCommand(cmd,id){
+    if(cmd==='editCommand')return commandDialog(id);
+    if(cmd==='runCommand'){
+      const selected=commands.find(c=>c.id===id);
+      if(!selected)return;
+      confirmedCommand=structuredClone(selected);
+      ui().showDialog('运行 '+selected.name,'工具 / 常用命令','<pre>'+esc([selected.program,...selected.args].join('\n'))+'</pre><p id="liveError" role="status"></p>',actionButton('取消','dismiss')+actionButton('运行','confirmCommand:'+id,'primary'));
+      return;
+    }
+    if(cmd==='confirmCommand'){
+      await loadCommands();
+      const selected=commands.find(c=>c.id===id);
+      if(!selected||!confirmedCommand||JSON.stringify(selected)!==JSON.stringify(confirmedCommand))throw Error('命令已改变，请重新确认');
+      confirmedCommand=null;
+      return openCapture({kind:'command',program:selected.program,args:selected.args,prefix:'logbat',linesPerPart:100000,triggers:nextRules.map(r=>({...r}))},false,selected.name);
+    }
+    const remaining=commands.filter(c=>c.id!==id);
+    if(cmd==='saveCommand'){
+      const name=el('cmdName').value.trim(),program=el('cmdProgram').value.trim(),value=el('cmdArgs').value;
+      if(!name||!program)throw Error('请填写名称和可执行程序');
+      remaining.push({id:id||crypto.randomUUID(),name,program,args:value?value.split(/\r?\n/):[],pinned:el('cmdPinned').checked});
+    }
+    await ui().api('prefsSet',{key:'commands',value:remaining});
+    await commandDialog();
+  }
+  function report(error){if(el('liveError'))el('liveError').textContent=error.message;else ui().notify(error.message);}
+  document.addEventListener('input',e=>{if(e.target.id==='adbProgram'){invalidateDevice();el('liveSerial').replaceChildren();el('livePackage').replaceChildren();el('liveError').textContent='请刷新设备以使用所填路径';}});
+  document.addEventListener('change',e=>{if(e.target.id==='liveSerial')loadPackages().catch(report);if(e.target.id==='ruleAction')el('ruleCommandField').hidden=e.target.value!=='shell';});
+  document.addEventListener('click',async e=>{
+    const button=e.target.closest('[data-capture]');if(!button)return;
+    const cmd=button.dataset.capture;button.disabled=true;
+    try{
+      if(cmd==='scanDevices')await scanDevices();
+      if(cmd==='showProcesses')await lookupProcesses(sources.get(statusSession),true);
+      if(cmd.startsWith('logcat:')){
+        const source=sources.get(statusSession);
+        try{
+          await ui().api('captureSwitchFormat',{session:source.session,revision:source.status.revision,logcatFormat:cmd.split(':')[1]});
+          source.processes=null;
+          ui().refreshProcesses(source.session);
+        }finally{await poll(source);}
+      }
+      if(/^(edit|run|confirm|save|delete)Command:/.test(cmd))await editCommand(...cmd.split(':'));
+      if(cmd==='createRule'){
+        const r={name:el('ruleName').value.trim(),pattern:el('rulePattern').value,once:el('ruleOnce').checked,caseOn:false,regex:true,action:el('ruleAction').value};
+        if(!r.name||!r.pattern)throw Error('填写名称和正则表达式');
+        if(r.action==='shell'){r.script=el('ruleCommand').value.trim();if(!r.script)throw Error('填写要执行的命令');}
+        if(triggerSession)await ui().api('triggerAdd',{...r,session:triggerSession});else nextRules.push(r);
+        await triggerDialog(triggerSession);
+      }
+      if(cmd.startsWith('toggleRule:')){
+        const [,id,on]=cmd.split(':');
+        await ui().api('triggerSet',{session:triggerSession,id:Number(id),on:on==='1'});await triggerDialog(triggerSession);
+      }
+      if(cmd.startsWith('removeRule:')){
+        const id=Number(cmd.split(':')[1]);if(triggerSession)await ui().api('triggerDelete',{session:triggerSession,id});else nextRules.splice(id,1);
+        await triggerDialog(triggerSession);
+      }
+      if(cmd==='retry'||cmd==='pause'){const source=sources.get(statusSession);await ui().api(cmd==='retry'?'captureResume':'capturePause',{session:source.session});await poll(source);}
+      if(cmd==='restart')await restart(sources.get(statusSession));
+      if(cmd==='earlier'||cmd==='later'){const source=sources.get(statusSession);
+        source.volumeStart=cmd==='earlier'?Math.max(0,source.status.volumeStart-100):Math.min(source.status.volumeStart+100,Math.max(0,source.status.volumeCount-100));
+        await poll(source);}
+      if(cmd==='start') await start();
+      if(cmd==='stop'){const source=sources.get(statusSession);if(source){await poll(source,true);showStatus(source);}}
+      if(cmd==='dismiss'){statusSession=null;ui().closeDialog();}
+    }catch(error){report(error);}finally{button.disabled=cmd==='start'&&el('liveConfig')?.dataset.kind==='adb'&&!validatedDevice;}
+  });
+  loadCommands().catch(report);
+  window.logbatCapture={
+    async action(cmd) {
+      try{
+        const kind={capture:'adb',command:'command',followfile:'file'}[cmd];
+        if(kind)await configure(kind);
+        else if(cmd==='stop'){const source=selected();if(source)await poll(source,true);showStatus(source);}
+        else if(cmd==='captureStatus')showStatus(selected());
+        else if(cmd==='triggers')await triggerDialog();
+        else if(cmd==='commands')await commandDialog();
+        else if(cmd==='processes')await lookupProcesses(selected());
+      }catch(error){report(error);}
+    },
+    async beforeClose(session) {
+      const source=sources.get(session);if(!source)return true;
+      if(!terminal(source.status.state)||source.reconnect){
+        if(!confirm('停止采集并关闭 '+source.name+'？'))return false;
+        await poll(source,true);
+        if(!terminal(source.status.state))return false;
+      }
+      return true;
+    },
+    afterClose(session){
+      const source=sources.get(session);if(!source)return;
+      cancelReconnect(source);clearTimeout(source.timer);sources.delete(session);
+    }
+  };
+})();

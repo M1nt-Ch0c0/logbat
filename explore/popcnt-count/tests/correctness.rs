@@ -46,18 +46,6 @@ fn universe_is_exact_words() {
 }
 
 #[test]
-fn cpu_has_popcnt_and_not_avx512() {
-    assert!(
-        std::arch::is_x86_feature_detected!("popcnt"),
-        "this station requires POPCNT"
-    );
-    assert!(
-        !std::arch::is_x86_feature_detected!("avx512f"),
-        "this station must not be treated as AVX-512"
-    );
-}
-
-#[test]
 fn single_words_match() {
     let samples = [
         0u64,

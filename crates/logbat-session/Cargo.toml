@@ -7,7 +7,24 @@ description = "对齐 lognote 的读入、格式、过滤、查找、书签和�
 publish = false
 
 [dependencies]
+logbat-ingest = { path = "../logbat-ingest" }
+same-file = "1"
 logbat-parse = { path = "../logbat-parse" }
 logbat-scan = { path = "../logbat-scan" }
 logbat-types = { path = "../logbat-types" }
 regex = "1"
+logbat-format = { path = "../logbat-format" }
+logbat-view = { path = "../logbat-view" }
+command-group = "5"
+tempfile = { version = "3", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+fs2 = "0.4"
+getrandom = "0.3"
+roxmltree = { version = "0.20.0", default-features = false, features = ["std"] }
+regex-syntax = "0.8"
+
+[[bench]]
+name = "session"
+harness = false

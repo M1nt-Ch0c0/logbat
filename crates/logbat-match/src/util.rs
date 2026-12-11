@@ -1,6 +1,18 @@
 //! 共享的字节比较。ASCII 折叠只动 `A-Z`/`a-z`，`>= 0x80` 保持原值。这不是 Unicode。
 
-use logbat_types::{ByteOffset, ByteSpan};
+use logbat_types::{ByteOffset, ByteSpan, Error};
+
+#[inline]
+pub(crate) fn check_input(base: ByteOffset, hay: &[u8], needle: &[u8]) -> Result<(), Error> {
+    if needle.is_empty() {
+        return Err(Error::EmptyNeedle);
+    }
+    let max_len = u64::MAX - base;
+    if hay.len() as u64 > max_len {
+        return Err(Error::OutOfRange { requested: hay.len() as u64, len: max_len });
+    }
+    Ok(())
+}
 
 #[inline(always)]
 pub(crate) fn push_hit(out: &mut Vec<ByteSpan>, base: ByteOffset, start: usize, n: usize) {
@@ -46,4 +58,18 @@ pub(crate) fn rarity(b: u8) -> i16 {
         b'\n' | b'\r' | b'\t' => 1,
         _ => 10,
     }
+}
+
+pub(crate) fn rarest_index(needle: &[u8]) -> usize {
+    let mut best_i = 0;
+    let mut best_s = i16::MIN;
+    for (i, &b) in needle.iter().enumerate() {
+        // 短语里不要把空格当锚。
+        let s = if b == b' ' { -1 } else { rarity(b) };
+        if s > best_s {
+            best_s = s;
+            best_i = i;
+        }
+    }
+    best_i
 }

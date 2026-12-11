@@ -8,6 +8,7 @@
 //! 锚点命中后再做整段比较。`n == 2` 时两个锚点就是整个 needle。
 //! ASCII 折叠只比较 `A-Z`/`a-z` 的两种写法，`>= 0x80` 不折叠。这不是 Unicode。
 
+#[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
     __m256i, _mm256_and_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8,
     _mm256_or_si256, _mm256_set1_epi8,
@@ -15,7 +16,7 @@ use std::arch::x86_64::{
 
 use logbat_types::{ByteOffset, ByteSpan, Error};
 
-use crate::util::{byte_eq, eq_at, push_hit, rarity};
+use crate::util::{check_input, byte_eq, eq_at, push_hit, rarity};
 
 pub fn find_specialized(
     base: ByteOffset,
@@ -24,9 +25,7 @@ pub fn find_specialized(
     ascii_case_fold: bool,
     out: &mut Vec<ByteSpan>,
 ) -> Result<(), Error> {
-    if needle.is_empty() {
-        return Err(Error::EmptyNeedle);
-    }
+    check_input(base, hay, needle)?;
     if hay.len() < needle.len() {
         return Ok(());
     }
@@ -120,6 +119,7 @@ fn two_rarest(needle: &[u8], phrase: bool) -> (usize, usize) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn avx2_entry(
     base: ByteOffset,
@@ -152,6 +152,7 @@ unsafe fn avx2_entry(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn avx2_one<const DUAL: bool>(
@@ -194,6 +195,7 @@ unsafe fn avx2_one<const DUAL: bool>(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn avx2_two<const D0: bool, const D1: bool>(
@@ -250,6 +252,7 @@ unsafe fn avx2_two<const D0: bool, const D1: bool>(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline(never)]
 unsafe fn scan_full<const D0: bool, const D1: bool>(
@@ -291,6 +294,7 @@ unsafe fn scan_full<const D0: bool, const D1: bool>(
     j
 }
 
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline(never)]
 unsafe fn scan_chunks<const D0: bool, const D1: bool>(
@@ -334,10 +338,12 @@ unsafe fn scan_chunks<const D0: bool, const D1: bool>(
     j
 }
 
+#[cfg(target_arch = "x86_64")]
 fn needle_empty() -> &'static [u8] {
     &[]
 }
 
+#[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
 fn emit_bits_cold(
@@ -354,6 +360,7 @@ fn emit_bits_cold(
     emit_bits(mask, j, i0, n, hay, needle, fold, base, out);
 }
 
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 fn emit_bits(
     mut mask: u32,
@@ -376,7 +383,7 @@ fn emit_bits(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
     use super::*;
     use logbat_types::{XorShift64, SEED_DIFF};

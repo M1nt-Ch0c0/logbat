@@ -7,7 +7,9 @@
 //! `rax/rcx/rdx/rsi/rdi/r8–r11` 和 `ymm0–ymm5`，避免在 Windows x64 上踩坏
 //! 调用者保存的 `xmm6–xmm15`。
 
+#[cfg(target_arch = "x86_64")]
 mod asm_find;
+#[cfg(target_arch = "x86_64")]
 mod intrin;
 mod memmem_find;
 
@@ -62,8 +64,14 @@ pub fn find_baseline(
     Ok(())
 }
 
+#[cfg(target_arch = "x86_64")]
 pub use asm_find::find_avx2_asm;
+#[cfg(target_arch = "x86_64")]
 pub use intrin::find_avx2_intrin;
+#[cfg(not(target_arch = "x86_64"))]
+pub use find_baseline as find_avx2_asm;
+#[cfg(not(target_arch = "x86_64"))]
+pub use find_baseline as find_avx2_intrin;
 pub use memmem_find::find_memmem;
 
 /// 选择结果见 `DECISION.md`。

@@ -23,6 +23,16 @@ pub struct FilterSpec<'a> {
     pub ascii_case_fold: bool,
 }
 
+impl FilterSpec<'_> {
+    /// Empty include/exclude lists are valid; individual needles must contain bytes.
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.include.iter().chain(self.exclude).any(|needle| needle.is_empty()) {
+            return Err(Error::EmptyNeedle);
+        }
+        Ok(())
+    }
+}
+
 /// 过滤结果里的一行。`content` 不含终结符，偏移相对这块日志缓冲的开头。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WindowLine {
@@ -109,6 +119,13 @@ pub fn check_store<S: LogStore>(bytes: Vec<u8>, extra: &[u8]) -> Result<(), Erro
     store.append(extra)?;
     all.extend_from_slice(extra);
     check_filters(&mut store, &all)?;
+    let all_lines = FilterSpec {
+        include: &[], exclude: &[], level: LevelFilter::all(), ascii_case_fold: false,
+    };
+    let count = store.set_filter(&all_lines)?;
+    let invalid = FilterSpec { exclude: &[b""], level: LevelFilter::bits(0), ..all_lines };
+    assert_eq!(store.set_filter(&invalid), Err(Error::EmptyNeedle));
+    assert_eq!(store.kept(), count, "invalid filter changed the view");
     Ok(())
 }
 
@@ -121,24 +138,20 @@ fn check_filters<S: LogStore>(store: &mut S, bytes: &[u8]) -> Result<(), Error> 
         let n = store.set_filter(spec)?;
         assert_eq!(n, expect.kept.len() as u64, "kept");
         assert_eq!(store.kept(), n);
-        let take = 50u32.min(n as u32);
-        let mut out = Vec::new();
-        store.window(0, take, &mut out)?;
-        assert_eq!(out.len(), take as usize);
-        for (k, row) in out.iter().enumerate() {
-            let raw = expect.kept[k];
-            let line = &expect.raw[raw as usize];
-            assert_eq!(row.kept_index, k as u64);
-            assert_eq!(row.raw_line, raw);
-            assert_eq!(row.content, line.span.content);
-            assert_eq!(row.level, line.level);
-        }
-        if n > 0 {
-            let start = n.saturating_sub(u64::from(take));
-            out.clear();
+        let take = n.min(50) as u32;
+        for start in [0, n / 2, n.saturating_sub(u64::from(take)), n] {
+            let mut out = Vec::new();
             store.window(start, take, &mut out)?;
-            assert_eq!(out.len(), (n - start) as usize);
-            assert_eq!(out[0].raw_line, expect.kept[start as usize]);
+            let end = n.min(start + u64::from(take));
+            assert_eq!(out.len() as u64, end - start, "window at {start}");
+            for (k, row) in (start..end).zip(&out) {
+                let raw = expect.kept[k as usize];
+                let line = &expect.raw[raw as usize];
+                assert_eq!(row.kept_index, k);
+                assert_eq!(row.raw_line, raw);
+                assert_eq!(row.content, line.span.content);
+                assert_eq!(row.level, line.level);
+            }
         }
         for (i, line) in expect.raw.iter().enumerate() {
             let off = line.span.content.start;
@@ -148,9 +161,7 @@ fn check_filters<S: LogStore>(store: &mut S, bytes: &[u8]) -> Result<(), Error> 
                 assert_eq!(store.line_at_offset(end - 1)?, i as u64, "line tail {i}");
             }
         }
-        if !bytes.is_empty() {
-            assert!(store.line_at_offset(bytes.len() as u64).is_err());
-        }
+        assert!(store.line_at_offset(bytes.len() as u64).is_err());
     }
     Ok(())
 }

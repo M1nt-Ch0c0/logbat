@@ -1,0 +1,49 @@
+{
+  "system": {
+    "system": "Linux",
+    "node": "230f91184f6f",
+    "release": "6.18.64",
+    "version": "#1 SMP Fri Nov 20 00:21:14 UTC 2026",
+    "machine": "x86_64",
+    "processor": ""
+  },
+  "clock": "monotonic/performance.now",
+  "input_hashes": {
+    "400k.log": {
+      "sha256": "1b57a634ba462feca412412bf87a343c4b6c2df3b4f9e83a2d211ebdcd56871e",
+      "bytes": 23061812
+    },
+    "1m.log": {
+      "sha256": "946435a420c4b285bdd994b9e297a34935a6aab689e66c0a798589550e87b21d",
+      "bytes": 57654530
+    }
+  },
+  "code_before": {
+    "app.js": "f163a78adcde20a655a134d1df671f227d31b9541bf59c427a4efa74c942bfbe",
+    "boot.js": "233e54f67f19a498e8995a08fa236d393ad463e5007b801bf1ae6b30e3033361",
+    "capture.js": "2f33dbce623c06ccb104b218665418676f12683747218b4fa78e53f409fc3e6c",
+    "icons.js": "2cd5b0ea46982330fffc8b5d1e46f37fe887ce16dba48e97867c6970080411ac",
+    "paint.js": "d22930f14da59cbe86b93d5171efa125f0ddc4ce8d37b34fd0611eae3311facd",
+    "build_bundle.py": "6038e83d6f263341eb5d75f8b3de3d841647e15c022d2668d7604dd426365056",
+    "capture.py": "465019377d73daf8c62d30c626bd34257390bc0f373b5590e318a03ff5e096a5",
+    "native_smoke.py": "d23473eba566eb16ba3fcb100e6482abf650fce4b92c6b49ac0561f68d4f0359",
+    "serve.py": "a156e599075afa00ce6931e688fdfb895efdfd00af36fc9642c00149f92a4e4d",
+    "index.html": "4f6fa406af628da41498dfa6462f3cac4981d886fa5c76a40547e31f3a3134eb",
+    "style.css": "4850ba5174c1bffb5ad3ed355a8ef156345cd325e13997dfbc423707c0b34950",
+    "logbat-bridge": "bf2232379e9ea8ae31f6bff85d17b6e830081da5eb669ba896995fcfff0a9d60"
+  },
+  "code_after": {
+    "app.js": "9f9e715d3712a9b8e295314203893397040a57ee086140b3cb68f41bd0ef3275",
+    "boot.js": "233e54f67f19a498e8995a08fa236d393ad463e5007b801bf1ae6b30e3033361",
+    "capture.js": "2f33dbce623c06ccb104b218665418676f12683747218b4fa78e53f409fc3e6c",
+    "icons.js": "2cd5b0ea46982330fffc8b5d1e46f37fe887ce16dba48e97867c6970080411ac",
+    "paint.js": "d22930f14da59cbe86b93d5171efa125f0ddc4ce8d37b34fd0611eae3311facd",
+    "build_bundle.py": "6038e83d6f263341eb5d75f8b3de3d841647e15c022d2668d7604dd426365056",
+    "capture.py": "465019377d73daf8c62d30c626bd34257390bc0f373b5590e318a03ff5e096a5",
+    "native_smoke.py": "d23473eba566eb16ba3fcb100e6482abf650fce4b92c6b49ac0561f68d4f0359",
+    "serve.py": "a156e599075afa00ce6931e688fdfb895efdfd00af36fc9642c00149f92a4e4d",
+    "index.html": "4f6fa406af628da41498dfa6462f3cac4981d886fa5c76a40547e31f3a3134eb",
+    "style.css": "4850ba5174c1bffb5ad3ed355a8ef156345cd325e13997dfbc423707c0b34950",
+    "logbat-bridge": "cc2300d84f694f4aaccfcc3870401ed9d669f21cd460a04243cde200838c3727"
+  }
+}

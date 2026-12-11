@@ -5,12 +5,11 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use logbat_ingest::Ingest;
+use logbat_ingest::{CommandOutput, Ingest, SplitOutput};
+use same_file::Handle;
 use logbat_scan::scan_scalar;
 use logbat_types::ScanState;
 
@@ -24,15 +23,10 @@ struct Pending {
 
 struct Follow {
     path: PathBuf,
-    inode: u64,
+    handle: Handle,
     seen_len: u64,
 }
 
-struct Running {
-    child: Child,
-    buf: Arc<Mutex<Vec<u8>>>,
-    handle: Option<JoinHandle<()>>,
-}
 
 pub struct Chunks {
     lines: VecDeque<String>,
@@ -42,13 +36,12 @@ pub struct Chunks {
     /// 末尾半行的原始字节数。它是文件（或命令缓冲）末尾的后缀。
     partial_len: usize,
     limit: Option<usize>,
-    split_dir: Option<PathBuf>,
-    split_seq: u32,
+    split: SplitOutput,
     writer: Option<BufWriter<File>>,
     bookmarks: Vec<u64>,
     follow: Option<Follow>,
-    cmd: Option<Running>,
-    cmd_seen: usize,
+    cmd: Option<CommandOutput>,
+    cmd_partial: Vec<u8>,
 }
 
 impl Chunks {
@@ -58,26 +51,9 @@ impl Chunks {
         self.last_partial = false;
         self.partial_len = 0;
         self.bookmarks.clear();
-        self.cmd_seen = 0;
+        self.cmd_partial.clear();
         self.finish_writer()?;
-        self.split_seq = 0;
-        self.clear_split_files()
-    }
-
-    fn clear_split_files(&self) -> Result<(), String> {
-        let Some(dir) = &self.split_dir else {
-            return Ok(());
-        };
-        if !dir.exists() {
-            return Ok(());
-        }
-        for ent in fs::read_dir(dir).map_err(|e| e.to_string())? {
-            let path = ent.map_err(|e| e.to_string())?.path();
-            if path.is_file() {
-                fs::remove_file(path).map_err(|e| e.to_string())?;
-            }
-        }
-        Ok(())
+        self.split.reset().map_err(|e| e.to_string())
     }
 
     fn finish_writer(&mut self) -> Result<(), String> {
@@ -88,15 +64,10 @@ impl Chunks {
     }
 
     fn write_split_raw(&mut self, content: &[u8]) -> Result<(), String> {
-        if self.split_dir.is_none() {
-            return Ok(());
-        }
         if self.writer.is_none() {
-            let dir = self.split_dir.as_ref().unwrap();
-            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            let path = dir.join(format!("{:08}.log", self.split_seq));
-            self.split_seq = self.split_seq.wrapping_add(1);
-            let file = File::create(path).map_err(|e| e.to_string())?;
+            let Some(file) = self.split.create_part().map_err(|e| e.to_string())? else {
+                return Ok(());
+            };
             self.writer = Some(BufWriter::with_capacity(SPLIT_BUF, file));
         }
         let writer = self.writer.as_mut().unwrap();
@@ -253,38 +224,31 @@ impl Chunks {
     }
 
     fn stop_child(&mut self) -> Result<(), String> {
-        let Some(mut run) = self.cmd.take() else {
-            return Ok(());
-        };
-        let _ = run.child.kill();
-        let _ = run.child.wait();
-        if let Some(handle) = run.handle.take() {
-            let _ = handle.join();
-        }
-        self.cmd_seen = 0;
+        self.cmd = None;
+        self.cmd_partial.clear();
         Ok(())
     }
 
     fn poll_follow(&mut self) -> Result<(), String> {
-        let path = self.follow.as_ref().unwrap().path.clone();
-        let old_ino = self.follow.as_ref().unwrap().inode;
-        let old_len = self.follow.as_ref().unwrap().seen_len;
-        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-        let ino = file_ino(&meta);
-        let new_len = meta.len();
+        let follow = self.follow.as_ref().unwrap();
+        let old_len = follow.seen_len;
+        let mut handle = File::open(&follow.path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
+        let new_len = handle.as_file().metadata().map_err(|e| e.to_string())?.len();
+        let rotated = handle != follow.handle;
 
-        if ino == old_ino && new_len == old_len {
+        if !rotated && new_len == old_len {
             return Ok(());
         }
 
-        if ino != old_ino {
+        if rotated {
             self.file_start = self.lines.len();
             self.last_partial = false;
             self.partial_len = 0;
-            let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             self.ingest_all(&bytes)?;
             let follow = self.follow.as_mut().unwrap();
-            follow.inode = ino;
+            follow.handle = handle;
             follow.seen_len = bytes.len() as u64;
             return self.finish_writer();
         }
@@ -296,10 +260,11 @@ impl Chunks {
             self.last_partial = false;
             self.partial_len = 0;
             self.bookmarks.retain(|&mark| (mark as usize) < self.lines.len());
-            let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             self.ingest_all(&bytes)?;
             let follow = self.follow.as_mut().unwrap();
-            follow.inode = ino;
+            follow.handle = handle;
             follow.seen_len = bytes.len() as u64;
             return self.finish_writer();
         }
@@ -314,7 +279,7 @@ impl Chunks {
             }
             old_len
         };
-        let bytes = read_range(&path, from, new_len)?;
+        let bytes = read_range(handle.as_file_mut(), from, new_len)?;
         if rewind {
             self.lines.pop_back();
             self.last_partial = false;
@@ -326,34 +291,23 @@ impl Chunks {
         self.finish_writer()
     }
 
-    fn poll_cmd(&mut self) -> Result<(), String> {
-        let finished = {
-            let run = self.cmd.as_mut().unwrap();
-            run.child.try_wait().map_err(|e| e.to_string())?.is_some()
-        };
-        if finished {
-            let run = self.cmd.as_mut().unwrap();
-            let _ = run.child.wait();
-            if let Some(handle) = run.handle.take() {
-                let _ = handle.join();
-            }
+    fn ingest_command_bytes(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.is_empty() {
+            return Ok(());
         }
-        let buf = {
-            let run = self.cmd.as_ref().unwrap();
-            run.buf.lock().map_err(|e| e.to_string())?.clone()
-        };
-        self.ingest_appended(&buf, self.cmd_seen)?;
-        self.cmd_seen = buf.len();
-        if finished {
-            self.cmd = None;
+        let mut combined = std::mem::take(&mut self.cmd_partial);
+        let seen = combined.len();
+        combined.extend(bytes);
+        self.ingest_appended(&combined, seen)?;
+        if self.last_partial {
+            self.cmd_partial.extend_from_slice(&combined[combined.len() - self.partial_len..]);
         }
         self.finish_writer()
     }
-}
 
-impl Drop for Chunks {
-    fn drop(&mut self) {
-        let _ = self.stop_child();
+    fn poll_cmd(&mut self) -> Result<(), String> {
+        let bytes = self.cmd.as_mut().expect("cmd").poll().map_err(|e| e.to_string())?;
+        self.ingest_command_bytes(bytes)
     }
 }
 
@@ -365,13 +319,12 @@ impl Ingest for Chunks {
             last_partial: false,
             partial_len: 0,
             limit: None,
-            split_dir: None,
-            split_seq: 0,
+            split: SplitOutput::default(),
             writer: None,
             bookmarks: Vec::new(),
             follow: None,
             cmd: None,
-            cmd_seen: 0,
+            cmd_partial: Vec::new(),
         }
     }
 
@@ -396,13 +349,14 @@ impl Ingest for Chunks {
         self.stop_child()?;
         self.follow = None;
         self.reset_window()?;
-        let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-        let bytes = fs::read(path).map_err(|e| e.to_string())?;
+        let mut handle = File::open(path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         self.ingest_all(&bytes)?;
         self.follow = Some(Follow {
             path: path.to_path_buf(),
-            inode: file_ino(&meta),
-            seen_len: meta.len(),
+            handle,
+            seen_len: bytes.len() as u64,
         });
         self.finish_writer()
     }
@@ -442,54 +396,16 @@ impl Ingest for Chunks {
         self.stop_child()?;
         self.follow = None;
         self.reset_window()?;
-        let mut child = Command::new(program)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let mut stdout = child.stdout.take().ok_or_else(|| "no stdout".to_string())?;
-        let buf = Arc::new(Mutex::new(Vec::new()));
-        let shared = Arc::clone(&buf);
-        let handle = std::thread::spawn(move || {
-            let mut tmp = [0u8; 8192];
-            loop {
-                match stdout.read(&mut tmp) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if let Ok(mut guard) = shared.lock() {
-                            guard.extend_from_slice(&tmp[..n]);
-                        } else {
-                            break;
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
-        });
-        self.cmd = Some(Running {
-            child,
-            buf,
-            handle: Some(handle),
-        });
-        self.cmd_seen = 0;
+        self.cmd = Some(CommandOutput::start(program, args).map_err(|e| e.to_string())?);
         Ok(())
     }
 
     fn stop_command(&mut self) -> Result<(), String> {
-        let Some(mut run) = self.cmd.take() else {
+        let Some(mut command) = self.cmd.take() else {
             return Ok(());
         };
-        let _ = run.child.kill();
-        let _ = run.child.wait();
-        if let Some(handle) = run.handle.take() {
-            let _ = handle.join();
-        }
-        let buf = run.buf.lock().map_err(|e| e.to_string())?.clone();
-        self.ingest_appended(&buf, self.cmd_seen)?;
-        self.cmd_seen = buf.len();
-        self.finish_writer()
+        let bytes = command.stop().map_err(|e| e.to_string())?;
+        self.ingest_command_bytes(bytes)
     }
 
     fn list_adb_devices(&mut self) -> Result<Vec<String>, String> {
@@ -511,7 +427,7 @@ impl Ingest for Chunks {
     fn set_scrollback(&mut self, limit: usize, split_dir: Option<PathBuf>) -> Result<(), String> {
         self.finish_writer()?;
         self.limit = Some(limit);
-        self.split_dir = split_dir;
+        self.split.set_directory(split_dir);
         self.enforce_limit()?;
         self.finish_writer()
     }
@@ -540,20 +456,16 @@ impl Ingest for Chunks {
     }
 
     fn resident_payload(&self) -> u64 {
-        self.lines.iter().map(|line| line.len() as u64).sum()
+        self.lines.iter().map(|line| line.len() as u64).sum::<u64>()
+            + self.cmd_partial.len() as u64
+            + self.cmd.as_ref().map_or(0, CommandOutput::pending_bytes)
     }
 }
 
-fn file_ino(meta: &std::fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    meta.ino()
-}
-
-fn read_range(path: &Path, from: u64, to: u64) -> Result<Vec<u8>, String> {
+fn read_range(file: &mut File, from: u64, to: u64) -> Result<Vec<u8>, String> {
     if to < from {
         return Err("file range inverted".into());
     }
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
     file.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; (to - from) as usize];
     file.read_exact(&mut buf).map_err(|e| e.to_string())?;

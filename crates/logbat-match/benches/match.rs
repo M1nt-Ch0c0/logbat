@@ -78,7 +78,7 @@ fn main() {
         Cand {
             name: "specialized",
             f: find_specialized,
-            dispatch: "avx2",
+            dispatch: specialized_dispatch(),
         },
         Cand {
             name: "chosen",
@@ -171,10 +171,18 @@ fn main() {
 /// 与 `find_chosen` 的分支保持一致。
 fn chosen_dispatch(needle: &[u8], fold: bool) -> &'static str {
     if fold && needle.iter().any(|b| b.is_ascii_alphabetic()) {
-        "avx2"
+        specialized_dispatch()
     } else {
         "memchr"
     }
+}
+
+fn specialized_dispatch() -> &'static str {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        return "avx2";
+    }
+    "scalar"
 }
 
 fn op_name(name: &str, fold: bool) -> String {

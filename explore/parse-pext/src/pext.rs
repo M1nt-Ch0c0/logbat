@@ -79,10 +79,12 @@ fn year(line: &[u8], wy: u64, wd: u64, wss: u32, py: u64, pd: u64, ps: u64) -> O
 
 macro_rules! define_pext {
     ($name:ident, $op:ident) => {
+        /// # Safety
+        /// 调用前必须确认当前 CPU 支持 BMI2。
         #[cfg(target_arch = "x86_64")]
         #[target_feature(enable = "bmi2")]
         #[inline]
-        pub fn $name(base: ByteOffset, line: &[u8]) -> ParsedLine {
+        pub unsafe fn $name(base: ByteOffset, line: &[u8]) -> ParsedLine {
             let parsed = match classify(line) {
                 Some(Prefix::NoYear(w0)) => {
                     let w1 = load_u64(line, 6);
@@ -115,7 +117,7 @@ macro_rules! define_pext {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "bmi2")]
 #[inline]
-fn pext_i(val: u64, mask: u64) -> u64 {
+unsafe fn pext_i(val: u64, mask: u64) -> u64 {
     core::arch::x86_64::_pext_u64(val, mask)
 }
 
@@ -123,7 +125,7 @@ fn pext_i(val: u64, mask: u64) -> u64 {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "bmi2")]
 #[inline]
-fn pext_a(val: u64, mask: u64) -> u64 {
+unsafe fn pext_a(val: u64, mask: u64) -> u64 {
     let dst: u64;
     unsafe {
         core::arch::asm!(

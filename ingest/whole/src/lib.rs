@@ -3,12 +3,11 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use logbat_ingest::Ingest;
+use logbat_ingest::{CommandOutput, Ingest, SplitOutput};
+use same_file::Handle;
 
 pub struct Whole {
     /// 还留在进程里的行。已经写进拆分目录的前缀不在这里。
@@ -20,24 +19,19 @@ pub struct Whole {
     /// 这一段之后、由 append_file 接上的后缀起点。
     suffix_origin: usize,
     limit: Option<usize>,
-    split: Option<PathBuf>,
-    part_seq: u32,
+    split: SplitOutput,
     marks: Vec<u64>,
     follow: Option<Follow>,
-    cmd: Option<Running>,
+    cmd: Option<CommandOutput>,
+    cmd_bytes: Vec<u8>,
 }
 
 struct Follow {
     path: PathBuf,
-    inode: u64,
+    handle: Handle,
     seen_len: u64,
 }
 
-struct Running {
-    child: Child,
-    buf: Arc<Mutex<Vec<u8>>>,
-    handle: Option<JoinHandle<()>>,
-}
 
 impl Whole {
     fn reset_storage(&mut self) -> Result<(), String> {
@@ -45,31 +39,13 @@ impl Whole {
         self.archived = 0;
         self.seg_origin = 0;
         self.suffix_origin = 0;
-        self.part_seq = 0;
         self.marks.clear();
-        self.clear_split_files()
-    }
-
-    fn clear_split_files(&self) -> Result<(), String> {
-        let Some(dir) = &self.split else {
-            return Ok(());
-        };
-        if !dir.exists() {
-            return Ok(());
-        }
-        for ent in fs::read_dir(dir).map_err(|err| err.to_string())? {
-            let path = ent.map_err(|err| err.to_string())?.path();
-            if path.is_file() {
-                fs::remove_file(path).map_err(|err| err.to_string())?;
-            }
-        }
-        Ok(())
+        self.split.reset().map_err(|e| e.to_string())
     }
 
     fn shutdown_sources(&mut self) {
-        if let Some(run) = self.cmd.take() {
-            let _ = finish_child(run);
-        }
+        self.cmd = None;
+        self.cmd_bytes.clear();
         self.follow = None;
     }
 
@@ -77,13 +53,9 @@ impl Whole {
         if lines.is_empty() {
             return Ok(());
         }
-        let Some(dir) = self.split.clone() else {
+        let Some(file) = self.split.create_part().map_err(|e| e.to_string())? else {
             return Ok(());
         };
-        fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-        let path = dir.join(format!("part-{:08}.log", self.part_seq));
-        self.part_seq += 1;
-        let file = File::create(path).map_err(|err| err.to_string())?;
         let mut out = BufWriter::with_capacity(1 << 20, file);
         for line in lines {
             out.write_all(line.as_bytes()).map_err(|err| err.to_string())?;
@@ -204,17 +176,16 @@ impl Whole {
 
     fn poll_follow(&mut self) -> Result<(), String> {
         let path = self.follow.as_ref().expect("follow").path.clone();
-        let old_inode = self.follow.as_ref().expect("follow").inode;
-        let (bytes, inode) = read_file(&path)?;
+        let (bytes, handle) = read_file(&path)?;
         let seen = bytes.len() as u64;
-        if inode != old_inode {
+        if handle != self.follow.as_ref().expect("follow").handle {
             let (_total, new_seg) = split_from(&bytes, 0);
             let old_logical = self.archived + self.lines.len();
             self.seg_origin = old_logical;
             self.lines.extend(new_seg);
             self.suffix_origin = self.archived + self.lines.len();
             let follow = self.follow.as_mut().expect("follow");
-            follow.inode = inode;
+            follow.handle = handle;
             follow.seen_len = seen;
             return self.apply_window();
         }
@@ -223,29 +194,20 @@ impl Whole {
         Ok(())
     }
 
-    fn poll_cmd(&mut self) -> Result<(), String> {
-        let finished = {
-            let run = self.cmd.as_mut().expect("cmd");
-            let finished = run.child.try_wait().map_err(|err| err.to_string())?.is_some();
-            let buf = run.buf.lock().map_err(|err| err.to_string())?.clone();
-            (finished, buf)
-        };
-        self.ingest_segment_bytes(&finished.1)?;
-        if finished.0 {
-            if let Some(run) = self.cmd.take() {
-                let buf = finish_child(run)?;
-                self.ingest_segment_bytes(&buf)?;
-            }
+    fn ingest_command_bytes(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let mut all = std::mem::take(&mut self.cmd_bytes);
+        all.extend(bytes);
+        let result = self.ingest_segment_bytes(&all);
+        self.cmd_bytes = all;
+        result
     }
-}
 
-impl Drop for Whole {
-    fn drop(&mut self) {
-        if let Some(run) = self.cmd.take() {
-            let _ = finish_child(run);
-        }
+    fn poll_cmd(&mut self) -> Result<(), String> {
+        let bytes = self.cmd.as_mut().expect("cmd").poll().map_err(|e| e.to_string())?;
+        self.ingest_command_bytes(bytes)
     }
 }
 
@@ -257,11 +219,11 @@ impl Ingest for Whole {
             seg_origin: 0,
             suffix_origin: 0,
             limit: None,
-            split: None,
-            part_seq: 0,
+            split: SplitOutput::default(),
             marks: Vec::new(),
             follow: None,
             cmd: None,
+            cmd_bytes: Vec::new(),
         }
     }
 
@@ -288,7 +250,7 @@ impl Ingest for Whole {
     }
 
     fn follow(&mut self, path: &Path) -> Result<(), String> {
-        let (bytes, inode) = read_file(path)?;
+        let (bytes, handle) = read_file(path)?;
         self.shutdown_sources();
         self.reset_storage()?;
         let (total, lines) = split_from(&bytes, 0);
@@ -297,7 +259,7 @@ impl Ingest for Whole {
         self.suffix_origin = total;
         self.follow = Some(Follow {
             path: path.to_path_buf(),
-            inode,
+            handle,
             seen_len: bytes.len() as u64,
         });
         self.apply_window()
@@ -337,49 +299,18 @@ impl Ingest for Whole {
     fn start_command(&mut self, program: &str, args: &[String]) -> Result<(), String> {
         self.shutdown_sources();
         self.reset_storage()?;
-        let mut child = Command::new(program)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|err| err.to_string())?;
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "no stdout".to_string())?;
-        let buf = Arc::new(Mutex::new(Vec::new()));
-        let shared = Arc::clone(&buf);
-        let handle = std::thread::spawn(move || {
-            let mut tmp = [0u8; 8192];
-            loop {
-                match stdout.read(&mut tmp) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if let Ok(mut guard) = shared.lock() {
-                            guard.extend_from_slice(&tmp[..n]);
-                        } else {
-                            break;
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
-        });
-        self.cmd = Some(Running {
-            child,
-            buf,
-            handle: Some(handle),
-        });
+        self.cmd = Some(CommandOutput::start(program, args).map_err(|e| e.to_string())?);
         Ok(())
     }
 
     fn stop_command(&mut self) -> Result<(), String> {
-        let Some(run) = self.cmd.take() else {
+        let Some(mut command) = self.cmd.take() else {
             return Ok(());
         };
-        let buf = finish_child(run)?;
-        self.ingest_segment_bytes(&buf)
+        let bytes = command.stop().map_err(|e| e.to_string())?;
+        let result = self.ingest_command_bytes(bytes);
+        self.cmd_bytes.clear();
+        result
     }
 
     fn list_adb_devices(&mut self) -> Result<Vec<String>, String> {
@@ -399,7 +330,7 @@ impl Ingest for Whole {
 
     fn set_scrollback(&mut self, limit: usize, split_dir: Option<PathBuf>) -> Result<(), String> {
         self.limit = Some(limit);
-        self.split = split_dir;
+        self.split.set_directory(split_dir);
         self.apply_window()
     }
 
@@ -429,27 +360,18 @@ impl Ingest for Whole {
     }
 
     fn resident_payload(&self) -> u64 {
-        self.lines.iter().map(|line| line.len() as u64).sum()
+        self.lines.iter().map(|line| line.len() as u64).sum::<u64>()
+            + self.cmd_bytes.len() as u64
+            + self.cmd.as_ref().map_or(0, CommandOutput::pending_bytes)
     }
 }
 
-fn finish_child(mut run: Running) -> Result<Vec<u8>, String> {
-    let _ = run.child.kill();
-    let _ = run.child.wait();
-    if let Some(handle) = run.handle.take() {
-        let _ = handle.join();
-    }
-    let buf = run.buf.lock().map_err(|err| err.to_string())?.clone();
-    Ok(buf)
-}
-
-fn read_file(path: &Path) -> Result<(Vec<u8>, u64), String> {
+fn read_file(path: &Path) -> Result<(Vec<u8>, Handle), String> {
     let mut file = File::open(path).map_err(|err| err.to_string())?;
     let meta = file.metadata().map_err(|err| err.to_string())?;
-    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     file.read_to_end(&mut bytes).map_err(|err| err.to_string())?;
-    Ok((bytes, inode))
+    Ok((bytes, Handle::from_file(file).map_err(|err| err.to_string())?))
 }
 
 fn line_from(bytes: &[u8]) -> String {

@@ -157,7 +157,7 @@ fn files_follow_rotation_scrollback_command_trigger() {
     s.poll().unwrap();
     let texts: Vec<_> = (0..s.raw_len()).map(|i| s.line_text(i).unwrap()).collect();
     assert!(texts.iter().any(|t| t.contains("keep")));
-    assert!(texts.iter().any(|t| t.contains("after")));
+    assert!(texts.iter().any(|t| t.contains("after")), "rotated rows {texts:?}");
 
     let short = root.join("short.log");
     fs::write(&short, "aaaa\nbbbb\n").unwrap();
@@ -177,8 +177,11 @@ fn files_follow_rotation_scrollback_command_trigger() {
     assert_eq!(s.raw_len(), 2);
     assert!(fs::read_dir(&split).unwrap().next().is_some());
 
+    #[cfg(unix)]
     s.start_command("sh", &["-c".into(), "printf 'from-cmd\\n'".into()])
         .unwrap();
+    #[cfg(windows)]
+    s.start_command("cmd.exe", &["/D".into(), "/C".into(), "echo from-cmd".into()]).unwrap();
     let mut saw = false;
     for _ in 0..50 {
         s.poll().unwrap();
@@ -198,11 +201,44 @@ fn files_follow_rotation_scrollback_command_trigger() {
     fs::write(&bang, "BANG\n").unwrap();
     // 触发器用环境变量里的行，测试改成写一个标记文件。
     s.delete_trigger("shot").unwrap();
-    s.add_trigger("shot", "BANG", format!("touch {}", touch.display()));
+    #[cfg(unix)]
+    s.add_trigger("shot", "BANG", format!("touch '{}'", touch.display()));
+    #[cfg(windows)]
+    s.add_trigger("shot", "BANG", format!(r#"type nul > "{}""#, touch.display()));
     s.start_trigger("shot").unwrap();
     s.open_file(&bang).unwrap();
     assert_eq!(s.poll_triggers().unwrap(), 1);
     assert!(touch.exists());
     s.stop_trigger("shot").unwrap();
     assert!(!s.triggers().iter().any(|t| t.running));
+}
+
+#[cfg(unix)]
+#[test]
+fn command_stream_updates_partial_line_before_exit() {
+    let root = dir("stream");
+    let gate = root.join("continue");
+    let script = r#"sleep 6 & printf 'ab\r'; n=0
+while [ ! -f "$1" ] && [ "$n" -lt 200 ]; do sleep 0.02; n=$((n+1)); done
+printf '\ncd'; wait"#;
+    let mut session = Session::new(LogFormat::plain());
+    session.start_command("sh", &["-c".into(), script.into(), "sh".into(), gate.to_string_lossy().into_owned()]).unwrap();
+    for expected in [&["ab\r"][..], &["ab", "cd"][..]] {
+        let started = std::time::Instant::now();
+        loop {
+            session.poll().unwrap();
+            let lines: Vec<_> = (0..session.raw_len()).map(|i| session.line_text(i).unwrap()).collect();
+            if lines == expected {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(2), "lines: {lines:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::write(&gate, []).unwrap();
+    }
+    let started = std::time::Instant::now();
+    session.stop_command().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(session.line_text(1).unwrap(), "cd");
+    fs::remove_dir_all(root).unwrap();
 }

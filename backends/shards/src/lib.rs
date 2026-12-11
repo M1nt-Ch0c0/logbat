@@ -5,6 +5,7 @@
 //! 追加只重扫未完成的最后一行加上新字节，见 `DECISION.md`。
 
 use std::env;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::OnceLock;
 use std::thread::JoinHandle;
@@ -41,13 +42,13 @@ struct Shard {
 /// 建索引时起好的工作线程。过滤重复用它们，不再每次 `set_filter` 都 spawn。
 struct Pool {
     txs: Vec<Sender<Msg>>,
-    done_rx: Receiver<()>,
+    done_rx: Receiver<std::thread::Result<()>>,
     joins: Vec<JoinHandle<()>>,
     n: usize,
 }
 
 enum Msg {
-    Run(usize, usize),
+    Run(usize, fn(usize, usize)),
     Stop,
 }
 
@@ -79,12 +80,19 @@ impl Pool {
             func(id);
         }
         let ctx = f as *const F as usize;
-        let func = trampoline::<F> as *const () as usize;
+        let func = trampoline::<F>;
         for tx in &self.txs {
             tx.send(Msg::Run(ctx, func)).expect("worker alive");
         }
+        // A failed job still owes its completion. Keep f alive until every worker returns.
+        let mut failure = None;
         for _ in 0..self.n {
-            self.done_rx.recv().expect("worker finished");
+            if let Err(payload) = self.done_rx.recv().expect("worker finished") {
+                failure = Some(payload);
+            }
+        }
+        if let Some(payload) = failure {
+            resume_unwind(payload);
         }
     }
 }
@@ -100,17 +108,13 @@ impl Drop for Pool {
     }
 }
 
-fn worker_loop(id: usize, rx: Receiver<Msg>, done_tx: Sender<()>) {
+fn worker_loop(id: usize, rx: Receiver<Msg>, done_tx: Sender<std::thread::Result<()>>) {
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Stop => break,
             Msg::Run(ctx, func) => {
-                // SAFETY: `func` 是 `Pool::run` 里同签名的 trampoline。`ctx` 指向
-                // 调用线程栈上的闭包，`run` 在所有 worker 都 send 完成之前不会返回。
-                let trampoline: fn(usize, usize) =
-                    unsafe { std::mem::transmute::<*const (), fn(usize, usize)>(func as *const ()) };
-                trampoline(ctx, id);
-                let _ = done_tx.send(());
+                let result = catch_unwind(AssertUnwindSafe(|| func(ctx, id)));
+                let _ = done_tx.send(result);
             }
         }
     }
@@ -556,19 +560,15 @@ impl ShardStore {
         }
         let pool = Pool::start(ranges.len());
         let n = ranges.len();
-        let mut slots: Vec<Option<Part>> = (0..n).map(|_| None).collect();
-        let slots_addr = slots.as_mut_ptr() as usize;
+        let slots: Vec<OnceLock<Part>> = (0..n).map(|_| OnceLock::new()).collect();
         pool.run(&|id| {
             let (start, end) = ranges[id];
             let part = scan_part(bytes, start, end);
-            // SAFETY: 每个 id 只写自己的槽，`run` 返回前没有别的线程碰 `slots`。
-            unsafe {
-                *(slots_addr as *mut Option<Part>).add(id) = Some(part);
-            }
+            slots[id].get_or_init(|| part);
         });
         let parts = slots
             .into_iter()
-            .map(|slot| slot.expect("shard wrote a part"))
+            .map(|slot| slot.into_inner().expect("shard wrote a part"))
             .collect();
         let (table, shards) = assemble(parts, 0);
         (table, shards, n as u32, Some(pool))
@@ -622,8 +622,7 @@ impl ShardStore {
     fn filter_parallel(&self, spec: &FilterSpec<'_>) -> Vec<Vec<u32>> {
         let pool = self.pool.as_ref().expect("parallel filter has a pool");
         let n = self.shards.len();
-        let mut locals: Vec<Vec<u32>> = (0..n).map(|_| Vec::new()).collect();
-        let locals_addr = locals.as_mut_ptr() as usize;
+        let locals: Vec<OnceLock<Vec<u32>>> = (0..n).map(|_| OnceLock::new()).collect();
         let bytes = self.bytes.as_slice();
         let starts = self.lines.starts.as_slice();
         let terms = self.lines.terms.as_slice();
@@ -633,15 +632,13 @@ impl ShardStore {
         pool.run(&|id| {
             let mut shard_i = id;
             while shard_i < n {
-                let part = filter_shard(bytes, starts, terms, levels, &shards[shard_i], spec);
-                // SAFETY: 不同 worker 的 shard_i 不重叠，`run` 结束前主线程不读 `locals`。
-                unsafe {
-                    *(locals_addr as *mut Vec<u32>).add(shard_i) = part;
-                }
+                locals[shard_i].get_or_init(|| {
+                    filter_shard(bytes, starts, terms, levels, &shards[shard_i], spec)
+                });
                 shard_i += workers;
             }
         });
-        locals
+        locals.into_iter().map(|slot| slot.into_inner().expect("shard filtered")).collect()
     }
 
     fn attach_tail(&mut self, rescan: usize) {
@@ -722,11 +719,7 @@ impl LogStore for ShardStore {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, Error> {
-        for needle in spec.include.iter().chain(spec.exclude.iter()) {
-            if needle.is_empty() {
-                return Err(Error::EmptyNeedle);
-            }
-        }
+        spec.validate()?;
         let locals = if self.pool.is_some() && self.shards.len() > 1 {
             self.filter_parallel(spec)
         } else {
@@ -811,6 +804,23 @@ mod tests {
                 assert!(end - start >= MIN_SHARD, "shard {i} too small");
             }
         }
+    }
+
+    #[test]
+    fn worker_panic_is_propagated_after_all_jobs_finish() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let pool = Pool::start(2);
+        let completed = AtomicBool::new(false);
+        let result = catch_unwind(AssertUnwindSafe(|| pool.run(&|id| {
+            if id == 0 {
+                panic!("failed job");
+            }
+            completed.store(true, Ordering::Relaxed);
+        })));
+        assert!(result.is_err());
+        assert!(completed.load(Ordering::Relaxed));
+        pool.run(&|_| {});
     }
 
     #[test]

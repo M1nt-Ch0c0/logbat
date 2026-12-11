@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">
+<properties>
+<entry key="0_TRIGGER_ACTION">1</entry>
+<entry key="0_TRIGGER_ACTION_PARAMETER">echo never-run-by-import</entry>
+<entry key="0_TRIGGER_FILTER">timeout</entry>
+<entry key="0_TRIGGER_NAME">只记录模板</entry>
+<entry key="0_TRIGGER_ONCE">true</entry>
+</properties>

@@ -2,14 +2,12 @@
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use logbat_ingest::Ingest;
+use logbat_ingest::{CommandOutput, Ingest, SplitOutput};
+use same_file::Handle;
 use logbat_scan::scan_scalar;
 use logbat_types::{LineSpan, ScanState};
 
@@ -20,27 +18,21 @@ pub struct TailIngest {
     /// 当前 inode 之前留下的行数。同一 inode 变短时保留这段，后面整段重读。
     prefix_len: usize,
     limit: Option<usize>,
-    split_dir: Option<PathBuf>,
-    part_seq: u32,
+    split: SplitOutput,
     marks: Vec<u64>,
     /// 末尾没有 LF 的半行。已在 `lines` 末尾时这里为空，避免两份正文。
     partial: Vec<u8>,
     partial_shown: bool,
     follow: Option<Follow>,
-    cmd: Option<Running>,
+    cmd: Option<CommandOutput>,
 }
 
 struct Follow {
     path: PathBuf,
-    inode: u64,
+    handle: Handle,
     seen_len: u64,
 }
 
-struct Running {
-    child: Child,
-    buf: Arc<Mutex<Vec<u8>>>,
-    handle: Option<JoinHandle<()>>,
-}
 
 impl TailIngest {
     fn reset_buffer(&mut self) -> Result<(), String> {
@@ -49,24 +41,7 @@ impl TailIngest {
         self.marks.clear();
         self.partial.clear();
         self.partial_shown = false;
-        self.part_seq = 0;
-        self.clear_split_files()
-    }
-
-    fn clear_split_files(&self) -> Result<(), String> {
-        let Some(dir) = &self.split_dir else {
-            return Ok(());
-        };
-        if !dir.exists() {
-            return Ok(());
-        }
-        for ent in fs::read_dir(dir).map_err(|e| e.to_string())? {
-            let path = ent.map_err(|e| e.to_string())?.path();
-            if path.is_file() {
-                fs::remove_file(path).map_err(|e| e.to_string())?;
-            }
-        }
-        Ok(())
+        self.split.reset().map_err(|e| e.to_string())
     }
 
     fn shift_marks(&mut self, drop_n: usize) {
@@ -102,23 +77,13 @@ impl TailIngest {
         Ok(())
     }
 
-    fn next_part_path(&mut self) -> Result<PathBuf, String> {
-        let dir = self
-            .split_dir
-            .as_ref()
-            .ok_or_else(|| "split dir missing".to_string())?;
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let path = dir.join(format!("part-{:08}.log", self.part_seq));
-        self.part_seq = self.part_seq.wrapping_add(1);
-        Ok(path)
-    }
-
     fn write_split_lines(&mut self, lines: &[Vec<u8>]) -> Result<(), String> {
-        if lines.is_empty() || self.split_dir.is_none() {
+        if lines.is_empty() {
             return Ok(());
         }
-        let path = self.next_part_path()?;
-        let file = File::create(path).map_err(|e| e.to_string())?;
+        let Some(file) = self.split.create_part().map_err(|e| e.to_string())? else {
+            return Ok(());
+        };
         let mut out = BufWriter::with_capacity(SPLIT_BUF, file);
         for line in lines {
             out.write_all(line).map_err(|e| e.to_string())?;
@@ -129,11 +94,12 @@ impl TailIngest {
     }
 
     fn write_split_spans(&mut self, bytes: &[u8], spans: &[LineSpan]) -> Result<(), String> {
-        if spans.is_empty() || self.split_dir.is_none() {
+        if spans.is_empty() {
             return Ok(());
         }
-        let path = self.next_part_path()?;
-        let file = File::create(path).map_err(|e| e.to_string())?;
+        let Some(file) = self.split.create_part().map_err(|e| e.to_string())? else {
+            return Ok(());
+        };
         let mut out = BufWriter::with_capacity(SPLIT_BUF, file);
         for span in spans {
             let start = span.content.start as usize;
@@ -234,73 +200,39 @@ impl TailIngest {
     }
 
     fn discard_command(&mut self) {
-        let Some(mut run) = self.cmd.take() else {
-            return;
-        };
-        let _ = run.child.kill();
-        let _ = run.child.wait();
-        if let Some(handle) = run.handle.take() {
-            let _ = handle.join();
-        }
+        self.cmd = None;
     }
 
     fn poll_follow(&mut self) -> Result<(), String> {
-        let path = self
-            .follow
-            .as_ref()
-            .expect("follow")
-            .path
-            .clone();
-        let old_inode = self.follow.as_ref().expect("follow").inode;
-        let seen = self.follow.as_ref().expect("follow").seen_len;
-        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-        let inode = meta.ino();
-        let len = meta.len();
-
-        if inode != old_inode {
-            let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-            let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-            self.freeze_partial();
-            self.prefix_len = self.lines.len();
-            self.append_scanned(&bytes)?;
-            if let Some(follow) = self.follow.as_mut() {
-                follow.inode = meta.ino();
-                follow.seen_len = bytes.len() as u64;
+        let follow = self.follow.as_ref().expect("follow");
+        let seen = follow.seen_len;
+        let mut handle = File::open(&follow.path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
+        let len = handle.as_file().metadata().map_err(|e| e.to_string())?.len();
+        let rotated = handle != follow.handle;
+        if rotated || len < seen {
+            let mut bytes = Vec::new();
+            handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            if rotated {
+                self.freeze_partial();
+                self.prefix_len = self.lines.len();
+            } else {
+                self.lines.truncate(self.prefix_len);
+                self.marks.retain(|mark| *mark < self.prefix_len as u64);
+                self.partial.clear();
+                self.partial_shown = false;
             }
+            self.append_scanned(&bytes)?;
+            let follow = self.follow.as_mut().expect("follow");
+            follow.handle = handle;
+            follow.seen_len = bytes.len() as u64;
             return Ok(());
         }
         if len == seen {
             return Ok(());
         }
-        if len < seen {
-            let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-            self.lines.truncate(self.prefix_len);
-            self.marks.retain(|mark| *mark < self.prefix_len as u64);
-            self.partial.clear();
-            self.partial_shown = false;
-            self.append_scanned(&bytes)?;
-            if let Some(follow) = self.follow.as_mut() {
-                follow.seen_len = bytes.len() as u64;
-            }
-            return Ok(());
-        }
-
-        let mut file = File::open(&path).map_err(|e| e.to_string())?;
-        let now = file.metadata().map_err(|e| e.to_string())?.len();
-        if now < seen {
-            let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-            self.lines.truncate(self.prefix_len);
-            self.marks.retain(|mark| *mark < self.prefix_len as u64);
-            self.partial.clear();
-            self.partial_shown = false;
-            self.append_scanned(&bytes)?;
-            if let Some(follow) = self.follow.as_mut() {
-                follow.seen_len = bytes.len() as u64;
-            }
-            return Ok(());
-        }
+        let file = handle.as_file_mut();
         file.seek(SeekFrom::Start(seen)).map_err(|e| e.to_string())?;
-        let mut fresh = Vec::with_capacity((now - seen) as usize);
+        let mut fresh = Vec::with_capacity((len - seen) as usize);
         file.read_to_end(&mut fresh).map_err(|e| e.to_string())?;
         let read = fresh.len() as u64;
         self.ingest_stream(&fresh)?;
@@ -310,43 +242,8 @@ impl TailIngest {
         Ok(())
     }
 
-    fn take_cmd_bytes(&mut self) -> Result<Vec<u8>, String> {
-        let run = self.cmd.as_ref().expect("cmd");
-        let mut buf = run.buf.lock().map_err(|e| e.to_string())?;
-        Ok(std::mem::take(&mut *buf))
-    }
-
     fn poll_cmd(&mut self) -> Result<(), String> {
-        let finished = self
-            .cmd
-            .as_mut()
-            .expect("cmd")
-            .child
-            .try_wait()
-            .map_err(|e| e.to_string())?
-            .is_some();
-        if finished {
-            return self.reap_command(false);
-        }
-        let bytes = self.take_cmd_bytes()?;
-        self.ingest_stream(&bytes)
-    }
-
-    fn reap_command(&mut self, kill: bool) -> Result<(), String> {
-        let Some(mut run) = self.cmd.take() else {
-            return Ok(());
-        };
-        if kill {
-            let _ = run.child.kill();
-        }
-        let _ = run.child.wait();
-        if let Some(handle) = run.handle.take() {
-            let _ = handle.join();
-        }
-        let bytes = {
-            let mut buf = run.buf.lock().map_err(|e| e.to_string())?;
-            std::mem::take(&mut *buf)
-        };
+        let bytes = self.cmd.as_mut().expect("cmd").poll().map_err(|e| e.to_string())?;
         self.ingest_stream(&bytes)
     }
 }
@@ -357,8 +254,7 @@ impl Ingest for TailIngest {
             lines: Vec::new(),
             prefix_len: 0,
             limit: None,
-            split_dir: None,
-            part_seq: 0,
+            split: SplitOutput::default(),
             marks: Vec::new(),
             partial: Vec::new(),
             partial_shown: false,
@@ -388,15 +284,16 @@ impl Ingest for TailIngest {
     }
 
     fn follow(&mut self, path: &Path) -> Result<(), String> {
-        let bytes = fs::read(path).map_err(|e| e.to_string())?;
-        let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+        let mut handle = File::open(path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         self.discard_command();
         self.follow = None;
         self.reset_buffer()?;
         self.append_scanned(&bytes)?;
         self.follow = Some(Follow {
             path: path.to_path_buf(),
-            inode: meta.ino(),
+            handle,
             seen_len: bytes.len() as u64,
         });
         Ok(())
@@ -437,43 +334,16 @@ impl Ingest for TailIngest {
         self.discard_command();
         self.follow = None;
         self.reset_buffer()?;
-        let mut child = Command::new(program)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let mut stdout = child.stdout.take().ok_or_else(|| "no stdout".to_string())?;
-        let buf = Arc::new(Mutex::new(Vec::new()));
-        let shared = Arc::clone(&buf);
-        let handle = std::thread::spawn(move || {
-            let mut tmp = [0u8; 8192];
-            loop {
-                match stdout.read(&mut tmp) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if let Ok(mut guard) = shared.lock() {
-                            guard.extend_from_slice(&tmp[..n]);
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
-        });
-        self.cmd = Some(Running {
-            child,
-            buf,
-            handle: Some(handle),
-        });
+        self.cmd = Some(CommandOutput::start(program, args).map_err(|e| e.to_string())?);
         Ok(())
     }
 
     fn stop_command(&mut self) -> Result<(), String> {
-        if self.cmd.is_none() {
+        let Some(mut command) = self.cmd.take() else {
             return Ok(());
-        }
-        self.reap_command(true)
+        };
+        let bytes = command.stop().map_err(|e| e.to_string())?;
+        self.ingest_stream(&bytes)
     }
 
     fn list_adb_devices(&mut self) -> Result<Vec<String>, String> {
@@ -503,7 +373,7 @@ impl Ingest for TailIngest {
 
     fn set_scrollback(&mut self, limit: usize, split_dir: Option<PathBuf>) -> Result<(), String> {
         self.limit = Some(limit);
-        self.split_dir = split_dir;
+        self.split.set_directory(split_dir);
         self.apply_scroll()
     }
 
@@ -533,13 +403,8 @@ impl Ingest for TailIngest {
     }
 
     fn resident_payload(&self) -> u64 {
-        let mut total = self.lines.iter().map(|line| line.len() as u64).sum::<u64>();
-        total += self.partial.len() as u64;
-        if let Some(run) = &self.cmd {
-            if let Ok(buf) = run.buf.lock() {
-                total += buf.len() as u64;
-            }
-        }
-        total
+        self.lines.iter().map(|line| line.len() as u64).sum::<u64>()
+            + self.partial.len() as u64
+            + self.cmd.as_ref().map_or(0, CommandOutput::pending_bytes)
     }
 }

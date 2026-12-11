@@ -1,0 +1,56 @@
+--- a/crates/logbat-field-store/src/lib.rs
++++ b/crates/logbat-field-store/src/lib.rs
+@@ -76,7 +76,7 @@
+     raw: RawLines,
+     format: Compiled,
+     rows: Vec<IndexedRow>,
+-    fields: Vec<Range<usize>>,
++    fields: Vec<Range<u32>>,
+     filter: Option<ColumnFilter>,
+     kept: Vec<usize>,
+ }
+@@ -105,7 +105,7 @@
+         for id in first..self.raw.len() {
+             let first_field = self.fields.len();
+             let line = self.raw.line(id).unwrap();
+-            let meta = self.format.visit_fields(line, |field| self.fields.push(field));
++            let meta = self.format.visit_fields(line, |field| self.fields.push(u32::try_from(field.start).expect("experimental row exceeds 4 GiB")..u32::try_from(field.end).expect("experimental row exceeds 4 GiB")));
+             self.rows.push(IndexedRow { first_field, meta });
+             if self.matches(id) {
+                 self.kept.push(id);
+@@ -136,7 +136,7 @@
+         self.kept.extend(0..self.rows.len());
+     }
+ 
+-    fn fields(&self, id: usize) -> &[Range<usize>] {
++    fn fields(&self, id: usize) -> &[Range<u32>] {
+         let end = self.rows.get(id + 1).map_or(self.fields.len(), |row| row.first_field);
+         &self.fields[self.rows[id].first_field..end]
+     }
+@@ -144,7 +144,7 @@
+     fn matches(&self, id: usize) -> bool {
+         let Some(filter) = &self.filter else { return true; };
+         let Some(range) = self.fields(id).get(filter.column) else { return false; };
+-        let bytes = &self.raw.line(id).unwrap()[range.clone()];
++        let bytes = &self.raw.line(id).unwrap()[range.start as usize..range.end as usize];
+         if self.rows[id].meta.valid_utf8 {
+             filter.matches(bytes)
+         } else {
+@@ -165,7 +165,7 @@
+         self.kept.get(start..).unwrap_or_default().iter().take(count).map(|&id| {
+             let line = self.raw.line(id).unwrap();
+             let row = &self.rows[id];
+-            let fields = self.fields(id).iter().map(|r| String::from_utf8_lossy(&line[r.clone()]).into_owned()).collect();
++            let fields = self.fields(id).iter().map(|r| String::from_utf8_lossy(&line[r.start as usize..r.end as usize]).into_owned()).collect();
+             Row { fields, level: row.meta.level, pid: row.meta.pid }
+         }).collect()
+     }
+@@ -175,7 +175,7 @@
+     pub fn retained_bytes(&self) -> usize {
+         self.raw.retained_bytes()
+             + self.rows.capacity() * size_of::<IndexedRow>()
+-            + self.fields.capacity() * size_of::<Range<usize>>()
++            + self.fields.capacity() * size_of::<Range<u32>>()
+             + self.kept.capacity() * size_of::<usize>()
+     }
+ }

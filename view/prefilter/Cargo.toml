@@ -13,6 +13,7 @@ description = "过滤竞速：纯子串先做字节搜索，正则只确认候�
 logbat-view = { path = "../../crates/logbat-view" }
 memchr = "=2.8.3"
 regex = "1"
+regex-syntax = "0.8"
 
 [profile.release]
 opt-level = 3

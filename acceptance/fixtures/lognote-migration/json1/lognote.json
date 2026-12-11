@@ -1,0 +1,172 @@
+{
+  "version": "1",
+  "appearance": {},
+  "color": {
+    "colorFullView": [
+      ["Filtered FG","#FFFFFF",0],
+      ["Selected BG","#E0E0E0",14],
+      ["Filtered BG","#20B020",15],
+      ["Log BG","#FFFAFA",16],
+      ["LineNum BG","#D0D0D0",17],
+      ["Bookmark BG","#E0E0FF",18],
+      ["Log Level None","#000000",1],
+      ["Log Level Verbose","#000000",2],
+      ["Log Level Debug","#209000",3],
+      ["Log Level Info","#0080DF",4],
+      ["Log Level Warning","#F07000",5],
+      ["Log Level Error","#D00000",6],
+      ["Log Level Fatal","#700000",7],
+      ["Token0 FG","#0000FF",8],
+      ["Token1 FG","#0000FF",9],
+      ["Token2 FG","#0000FF",10],
+      ["Highlight FG","#FFFFFF",11],
+      ["LineNum FG","#333333",13],
+      ["NumLogSeperator BG","#FFFFFF",19],
+      ["Bookmark Selected BG","#D0D0DF",20],
+      ["LineNum Bookmark Selected BG","#C0C0CF",21],
+      ["LineNum Bookmark BG","#E0E0EF",22],
+      ["LineNum Selected BG","#C0C0C0",23],
+      ["Highlight BG","#3030B0",24],
+      ["Filtered 1 FG","#FFFFFF",26],
+      ["Filtered 2 FG","#FFFFFF",27],
+      ["Filtered 3 FG","#FFFFFF",28],
+      ["Filtered 4 FG","#FFFFFF",29],
+      ["Filtered 5 FG","#FFFFFF",30],
+      ["Filtered 6 FG","#FFFFFF",31],
+      ["Filtered 7 FG","#FFFFFF",32],
+      ["Filtered 8 FG","#FFFFFF",33],
+      ["Filtered 9 FG","#FFFFFF",34],
+      ["Filtered 1 BG","#2070C0",35],
+      ["Filtered 2 BG","#E07020",36],
+      ["Filtered 3 BG","#10C050",37],
+      ["Filtered 4 BG","#B09020",38],
+      ["Filtered 5 BG","#B02020",39],
+      ["Filtered 6 BG","#2020B0",40],
+      ["Filtered 7 BG","#A050C0",41],
+      ["Filtered 8 BG","#2050A0",42],
+      ["Filtered 9 BG","#707020",43],
+      ["Find FG","#FFFFFF",12],
+      ["Find BG","#3030B0",25]
+    ],
+    "colorFilterView": [
+      ["Filtered FG","#FFFFFF",0],
+      ["Selected BG","#E0E0E0",14],
+      ["Filtered BG","#20B020",15],
+      ["Log BG","#FFFAFA",16],
+      ["LineNum BG","#D0D0D0",17],
+      ["Bookmark BG","#E0E0FF",18],
+      ["Log Level None","#000000",1],
+      ["Log Level Verbose","#000000",2],
+      ["Log Level Debug","#209000",3],
+      ["Log Level Info","#0080DF",4],
+      ["Log Level Warning","#F07000",5],
+      ["Log Level Error","#D00000",6],
+      ["Log Level Fatal","#700000",7],
+      ["Token0 FG","#0000FF",8],
+      ["Token1 FG","#0000FF",9],
+      ["Token2 FG","#0000FF",10],
+      ["Highlight FG","#FFFFFF",11],
+      ["LineNum FG","#333333",13],
+      ["NumLogSeperator BG","#FFFFFF",19],
+      ["Bookmark Selected BG","#D0D0DF",20],
+      ["LineNum Bookmark Selected BG","#C0C0CF",21],
+      ["LineNum Bookmark BG","#E0E0EF",22],
+      ["LineNum Selected BG","#C0C0C0",23],
+      ["Highlight BG","#3030B0",24],
+      ["Filtered 1 FG","#FFFFFF",26],
+      ["Filtered 2 FG","#FFFFFF",27],
+      ["Filtered 3 FG","#FFFFFF",28],
+      ["Filtered 4 FG","#FFFFFF",29],
+      ["Filtered 5 FG","#FFFFFF",30],
+      ["Filtered 6 FG","#FFFFFF",31],
+      ["Filtered 7 FG","#FFFFFF",32],
+      ["Filtered 8 FG","#FFFFFF",33],
+      ["Filtered 9 FG","#FFFFFF",34],
+      ["Filtered 1 BG","#2070C0",35],
+      ["Filtered 2 BG","#E07020",36],
+      ["Filtered 3 BG","#10C050",37],
+      ["Filtered 4 BG","#B09020",38],
+      ["Filtered 5 BG","#B02020",39],
+      ["Filtered 6 BG","#2020B0",40],
+      ["Filtered 7 BG","#A050C0",41],
+      ["Filtered 8 BG","#2050A0",42],
+      ["Filtered 9 BG","#707020",43],
+      ["Find FG","#FFFFFF",12],
+      ["Find BG","#3030B0",25]
+    ],
+    "colorFilterStyle": [
+      ["Include Text","#FFFFFF",0],
+      ["Exclude Text","#FFA0A0",1],
+      ["Separator","#00FF00",2]
+    ]
+  },
+  "logCmd": {
+    "logFormat": "示例分号",
+    "logLevel": 1
+  },
+  "filterOption": {
+    "tokenComboStyles": [
+      1,
+      1,
+      1
+    ]
+  },
+  "filter": {
+    "showLogCheck": true,
+    "tokenCheckStatusMap": {},
+    "boldLogCheck": false
+  },
+  "filterSnippet": [
+    {
+      "name": "网络",
+      "value": "timeout|retry",
+      "showInLogViewBar": true
+    },
+    {
+      "name": "异常",
+      "value": "error",
+      "showInLogViewBar": false
+    }
+  ],
+  "cmdAlias": [
+    {
+      "name": "示例命令",
+      "value": "echo migration-check",
+      "showInLogViewBar": false
+    }
+  ],
+  "targetPackage": [
+    "com.example.app|true",
+    "com.example.extra|false"
+  ],
+  "tool": {
+    "toolTestEnable": false
+  },
+  "logFormats": [
+    {
+      "name": "示例分号",
+      "separator": ";",
+      "tokenCount": 3,
+      "logPosition": 2,
+      "columnNames": "PID,0,60|级别,1,70|正文,2,-1",
+      "level": ["","","","INFO","","ERROR",""],
+      "levelPosition": 1,
+      "tokenFilters": [
+        ["PID",0,true,0],
+        ["",0,false,0],
+        ["",0,false,0]
+      ],
+      "pidTokIdx": 0,
+      "sampleText": "12;INFO;ready"
+    }
+  ],
+  "testTriggers": [
+    {
+      "name": "只记录模板",
+      "filter": "timeout",
+      "action": 1,
+      "actionParameter": "echo never-run-by-import",
+      "once": true
+    }
+  ]
+}

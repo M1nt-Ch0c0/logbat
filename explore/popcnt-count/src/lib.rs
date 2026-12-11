@@ -64,10 +64,9 @@ pub fn sum_count_ones(words: &[u64]) -> u64 {
 /// 运行时确认 POPCNT 之后的 intrinsic。检测不在 [`sum_popcnt_intrinsic_hot`] 的循环里。
 #[inline(never)]
 pub fn sum_popcnt_intrinsic(words: &[u64]) -> u64 {
-    assert!(
-        std::arch::is_x86_feature_detected!("popcnt"),
-        "POPCNT required"
-    );
+    if !std::arch::is_x86_feature_detected!("popcnt") {
+        return sum_count_ones(words);
+    }
     // SAFETY: 上面确认了 POPCNT。hot 函数只执行 popcnt 和整数加法。
     unsafe { sum_popcnt_intrinsic_hot(words) }
 }
@@ -87,6 +86,9 @@ pub unsafe fn sum_popcnt_intrinsic_hot(words: &[u64]) -> u64 {
 /// 每个 word 一条 `popcnt rcx, rcx`。只写 caller-saved 的 rcx。
 #[inline(never)]
 pub fn sum_popcnt_asm(words: &[u64]) -> u64 {
+    if !std::arch::is_x86_feature_detected!("popcnt") {
+        return sum_count_ones(words);
+    }
     let mut n = 0u64;
     for &w in words {
         n += popcnt_asm_u64(w);
@@ -109,10 +111,9 @@ pub fn and_sum_count_ones(a: &[u64], b: &[u64]) -> u64 {
 #[inline(never)]
 pub fn and_sum_popcnt_intrinsic(a: &[u64], b: &[u64]) -> u64 {
     assert_eq!(a.len(), b.len());
-    assert!(
-        std::arch::is_x86_feature_detected!("popcnt"),
-        "POPCNT required"
-    );
+    if !std::arch::is_x86_feature_detected!("popcnt") {
+        return and_sum_count_ones(a, b);
+    }
     // SAFETY: 已确认 POPCNT。
     unsafe { and_sum_popcnt_intrinsic_hot(a, b) }
 }
@@ -132,6 +133,9 @@ unsafe fn and_sum_popcnt_intrinsic_hot(a: &[u64], b: &[u64]) -> u64 {
 /// 按 word 做 AND，再用 `popcnt rcx, rcx` 求和。
 #[inline(never)]
 pub fn and_sum_popcnt_asm(a: &[u64], b: &[u64]) -> u64 {
+    if !std::arch::is_x86_feature_detected!("popcnt") {
+        return and_sum_count_ones(a, b);
+    }
     assert_eq!(a.len(), b.len());
     let mut n = 0u64;
     for i in 0..a.len() {
@@ -161,13 +165,12 @@ pub fn outline_count_ones(w: u64) -> u32 {
     w.count_ones()
 }
 
-/// 孤立的 `_popcnt64`。调用前必须已有 POPCNT。
+/// 孤立的 `_popcnt64`，缺少 POPCNT 时使用可移植计数。
 #[inline(never)]
 pub fn outline_popcnt_intrinsic(w: u64) -> u32 {
-    assert!(
-        std::arch::is_x86_feature_detected!("popcnt"),
-        "POPCNT required"
-    );
+    if !std::arch::is_x86_feature_detected!("popcnt") {
+        return w.count_ones();
+    }
     // SAFETY: 已确认 POPCNT。
     unsafe { outline_popcnt_intrinsic_hot(w) }
 }
@@ -182,5 +185,8 @@ unsafe fn outline_popcnt_intrinsic_hot(w: u64) -> u32 {
 /// 孤立的 `popcnt rcx, rcx`。
 #[inline(never)]
 pub fn outline_popcnt_asm(w: u64) -> u32 {
+    if !std::arch::is_x86_feature_detected!("popcnt") {
+        return w.count_ones();
+    }
     popcnt_asm_u64(w) as u32
 }

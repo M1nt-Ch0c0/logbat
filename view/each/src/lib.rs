@@ -2,8 +2,6 @@
 //! 规则见仓库根目录 `VIEW.md`。计时路径不调用 `keeps`。
 
 use std::collections::HashMap;
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
 use logbat_view::{rank, LogRow, View, ViewSpec};
@@ -110,23 +108,24 @@ impl View for Each {
     }
 
     fn find_next(&mut self) -> Option<u64> {
-        let found = self.kept.iter().copied().find(|index| {
-            self.cursor.is_none_or(|cursor| *index > cursor) && self.line_hit(*index)
-        });
-        if found.is_some() {
-            self.cursor = found;
+        if self.find.terms.is_empty() {
+            return None;
         }
-        found
+        let start = self.cursor.map_or(0, |cursor| self.kept.partition_point(|&id| id <= cursor));
+        let found = self.kept[start..].iter().copied().find(|&idx| self.line_hit(idx))?;
+        self.cursor = Some(found);
+        Some(found)
     }
 
     fn find_prev(&mut self) -> Option<u64> {
-        let found = self.kept.iter().copied().rev().find(|index| {
-            self.cursor.is_some_and(|cursor| *index < cursor) && self.line_hit(*index)
-        });
-        if found.is_some() {
-            self.cursor = found;
+        if self.find.terms.is_empty() {
+            return None;
         }
-        found
+        let cursor = self.cursor?;
+        let end = self.kept.partition_point(|&id| id < cursor);
+        let found = self.kept[..end].iter().rev().copied().find(|&idx| self.line_hit(idx))?;
+        self.cursor = Some(found);
+        Some(found)
     }
 
     fn save_preset(&mut self, name: &str) {
@@ -143,11 +142,11 @@ impl View for Each {
     }
 
     fn save_view_file(&self, path: &Path, bookmarks: &[u64]) -> Result<(), String> {
-        write_view(path, &self.spec, bookmarks)
+        logbat_view::write_view_file(path, &self.spec, bookmarks)
     }
 
     fn load_view_file(&mut self, path: &Path) -> Result<Vec<u64>, String> {
-        let (spec, marks) = read_view(path)?;
+        let (spec, marks) = logbat_view::read_view_file(path)?;
         self.set_view(&spec)?;
         Ok(marks)
     }
@@ -298,75 +297,4 @@ fn ascii_fold(byte: u8) -> u8 {
 
 fn ascii_lower(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().copied().map(ascii_fold).collect()
-}
-
-fn write_view(path: &Path, spec: &ViewSpec, bookmarks: &[u64]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-    }
-    let mut file = fs::File::create(path).map_err(|err| err.to_string())?;
-    writeln!(file, "show {}", spec.show).map_err(|err| err.to_string())?;
-    writeln!(file, "hide {}", spec.hide).map_err(|err| err.to_string())?;
-    writeln!(file, "case {}", u8::from(spec.case_insensitive)).map_err(|err| err.to_string())?;
-    match spec.min_level {
-        Some(level) => writeln!(file, "level {}", level as char).map_err(|err| err.to_string())?,
-        None => writeln!(file, "level").map_err(|err| err.to_string())?,
-    }
-    for (index, text) in &spec.columns {
-        writeln!(file, "column {index} {text}").map_err(|err| err.to_string())?;
-    }
-    for name in &spec.packages {
-        writeln!(file, "package {name}").map_err(|err| err.to_string())?;
-    }
-    let mut marks = bookmarks.to_vec();
-    marks.sort_unstable();
-    marks.dedup();
-    for mark in marks {
-        writeln!(file, "bookmark {mark}").map_err(|err| err.to_string())?;
-    }
-    Ok(())
-}
-
-fn read_view(path: &Path) -> Result<(ViewSpec, Vec<u64>), String> {
-    let file = fs::File::open(path).map_err(|err| err.to_string())?;
-    let mut spec = ViewSpec::default();
-    let mut marks = Vec::new();
-    for line in BufReader::new(file).lines() {
-        let line = line.map_err(|err| err.to_string())?;
-        let (key, value) = match line.split_once(' ') {
-            Some((key, value)) => (key, value),
-            None => (line.as_str(), ""),
-        };
-        match key {
-            "show" => spec.show = value.to_string(),
-            "hide" => spec.hide = value.to_string(),
-            "case" => {
-                spec.case_insensitive = match value {
-                    "0" => false,
-                    "1" => true,
-                    _ => return Err(format!("bad case {value}")),
-                };
-            }
-            "level" => {
-                spec.min_level = match value.as_bytes() {
-                    [] => None,
-                    [byte] if rank(*byte).is_some() => Some(*byte),
-                    _ => return Err(format!("bad level {value}")),
-                };
-            }
-            "column" => {
-                let (index, text) = value
-                    .split_once(' ')
-                    .ok_or_else(|| format!("bad column {value}"))?;
-                let index = index.parse::<usize>().map_err(|err| err.to_string())?;
-                spec.columns.push((index, text.to_string()));
-            }
-            "package" => spec.packages.push(value.to_string()),
-            "bookmark" => marks.push(value.parse::<u64>().map_err(|err| err.to_string())?),
-            _ => return Err(format!("unknown key {key}")),
-        }
-    }
-    marks.sort_unstable();
-    marks.dedup();
-    Ok((spec, marks))
 }

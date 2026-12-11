@@ -1,6 +1,6 @@
 # 待办：对齐 lognote 的能力
 
-`crates/logbat-session` 是一版未参赛的草稿，用来把行为写通。按 [METHOD.md](METHOD.md)，它没有经过分组竞速和安静复测，不算采用。
+默认会话入口已接通四步后端。同步调用通过 `Session` 适配到同一行目录。历史实现可通过 `logbat_session::legacy::Session` 新开会话进行对照。组件竞速数字与会话集成验收分别记录。[四步实施规格与验收](BACKEND-V1.md)
 
 待办按组做：读入、格式、过滤、查看、老化测试。每一组先定裁判和得分，再同时做几套，交卷后安静重测，讨论过不公平的比较，赢的才合进默认路径。
 
@@ -54,21 +54,21 @@
 
 ## 查看
 
-- [ ] 跳到某一行。`go_to`。
-- [ ] 滤出结果的第一行和最后一行。`first`、`last`。
-- [ ] 书签。`toggle_bookmarks` 可以一次改多行。`set_bookmarks_only` 只看打了书签的行。丢掉最老的行时，书签行号跟着减。
-- [ ] 书签写在视图文件里，下次读回来还在。
-- [ ] 按列返回字段。`Row.columns` 的顺序就是当前格式的列名。
-- [ ] 进程名。`Row.process`，没有对应 pid 时为空。
-- [ ] 查找命中在行里的起止位置。`Row.highlights`。颜色由调用方画。
-- [ ] 取出一整行文本。`line_text`。
-- [ ] 保存当前缓冲里的全部行，或只保存滤出来的行。`save_full`、`save_filtered`。
+- [x] 跳到某一行。`go_to`。
+- [x] 滤出结果的第一行和最后一行。`first`、`last`。
+- [x] 书签。`toggle_bookmarks` 可以一次改多行。`set_bookmarks_only` 只看打了书签的行。丢掉最老的行时，书签行号跟着减。
+- [x] 书签写在视图文件里，下次读回来还在。
+- [x] 按列返回字段。`Row.columns` 的顺序就是当前格式的列名。
+- [x] 进程名。`Row.process`，没有对应 pid 时为空。
+- [x] 查找命中在行里的起止位置。`Row.highlights`。颜色由调用方画。
+- [x] 取出一整行文本。`line_text`。
+- [x] 保存当前缓冲里的全部行，或只保存滤出来的行。`save_full`、`save_filtered`。
 
 ## 老化测试
 
-- [ ] 触发器：新行里出现指定文字时，用 `sh -c` 跑命令。那一行在环境变量 `LOG_LINE` 里。
-- [ ] 添加、启动、停止、删除。`add_trigger`、`start_trigger`、`stop_trigger`、`delete_trigger`。
-- [ ] 按行数把丢掉的旧行写进拆分文件。见滚动缓冲。
+- [x] 触发器在封行提交时入队。Unix 使用 `sh -c`，Windows 使用 `cmd.exe`，行文本从环境变量 `LOG_LINE` 读取。
+- [x] 添加、启动、停止、删除。`add_trigger`、`start_trigger`、`stop_trigger`、`delete_trigger`。
+- [x] 按行数把丢掉的旧行写进拆分文件。见滚动缓冲。
 
 ## 明确不做
 

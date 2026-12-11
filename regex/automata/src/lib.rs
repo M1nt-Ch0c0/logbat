@@ -305,7 +305,7 @@ fn hits_bulk(
         }
         let span = lines[li];
         if start < span.start {
-            pos = m.end();
+            pos = span.start as usize;
             continue;
         }
         let matched = if end <= span.end {

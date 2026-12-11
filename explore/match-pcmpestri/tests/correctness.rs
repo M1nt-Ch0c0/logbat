@@ -100,12 +100,6 @@ fn imm8_equal_ordered_is_0x0c_not_low_two_bits() {
 }
 
 #[test]
-fn host_has_sse42_and_not_avx512() {
-    assert!(std::is_x86_feature_detected!("sse4.2"));
-    assert!(!std::is_x86_feature_detected!("avx512f"));
-}
-
-#[test]
 fn match_cases_and_unaligned_copies() {
     for case in match_cases() {
         for align in 0..16 {

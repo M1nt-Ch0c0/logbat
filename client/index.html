@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Logbat · 日志工作台</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="chrome">
+      <div class="identity">
+        <i class="logo"><i></i><i></i><i></i></i><strong>Logbat</strong>
+      </div>
+      <nav id="menus" aria-label="客户端菜单"></nav>
+    </header>
+    <main class="clientMain">
+      <div class="toolstrip" role="toolbar" aria-label="常用工具"><div id="toolgroups"></div></div>
+      <div class="controlDeck">
+        <div class="quickFilters" id="quickFilters" aria-label="顶部过滤条件"></div>
+        <div id="extraConditions" hidden></div>
+        <div id="quickStatus" role="status" hidden></div>
+        <div id="savedShelf" aria-label="已存筛选"></div>
+      </div>
+      <div class="documentBar">
+        <div id="sourceTabs" aria-label="已打开日志"></div>
+        <div class="segments" id="modes"></div>
+      </div>
+      <div class="content">
+        <div class="readArea"><div class="panels" id="panels"></div></div>
+      </div>
+      <aside id="inspect" aria-label="日志工具" hidden></aside>
+    </main>
+    <footer>
+      <div id="footLeft"></div>
+      <div id="footRight"></div>
+    </footer>
+    <div id="pop" hidden></div>
+    <dialog id="dlg" aria-labelledby="dlgTitle">
+      <div class="dlghead">
+        <div>
+          <div class="eyebrow" id="dlgPath"></div>
+          <h2 id="dlgTitle"></h2>
+        </div>
+        <button class="iconbtn" data-do="close" aria-label="关闭窗口">
+          <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+      <div id="dlgBody"></div>
+      <div id="dlgFoot"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <input type="file" id="picker" hidden multiple />
+    <script src="/icons.js" defer></script>
+    <script src="/boot.js" defer></script>
+    <script src="/app.js" defer></script>
+    <script src="/capture.js" defer></script>
+  </body>
+</html>

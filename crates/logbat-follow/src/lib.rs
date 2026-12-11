@@ -108,6 +108,14 @@ pub fn check_follow_with<S: FollowStore>(dir: &Path, budget: Budget) -> Result<(
             store.set_filter(&spec).map_err(|e| e.to_string())?;
             budget_ok(&store, budget)?;
             match_filter(&mut store, &bytes, &spec)?;
+            let invalid = FilterSpec { include: &[b""], level: logbat_types::LevelFilter::bits(0), ..spec };
+            let count = store.kept();
+            if !matches!(store.set_filter(&invalid), Err(FollowError::Log(Error::EmptyNeedle))) {
+                return Err("empty filter needle was not rejected".into());
+            }
+            if store.kept() != count {
+                return Err("invalid filter changed the view".into());
+            }
         }
         let mut extra = Vec::new();
         logbat_types::append_threadtime(
@@ -243,7 +251,11 @@ pub fn run_follow_race<S: FollowStore>(name: &str, dir: &Path) -> Result<FollowS
             .copy_line(black_box(raw), &mut line)
             .map_err(|e| e.to_string())?;
         random_ns += t.elapsed().as_nanos();
-        let span = placed.raw[raw as usize].span;
+        let expected_raw = placed.raw.partition_point(|row| row.span.next_start() <= offset);
+        if raw != expected_raw as u64 {
+            return Err(format!("offset {offset} maps to {raw}, want {expected_raw}"));
+        }
+        let span = placed.raw[expected_raw].span;
         let expect = &initial[span.content.start as usize..span.content.end as usize];
         if line.as_slice() != expect {
             return Err(format!("random read of line {raw} mismatch"));
@@ -385,9 +397,9 @@ fn match_filter<S: FollowStore>(
         ));
     }
     let mut out = Vec::new();
-    for start in [0u64, store.kept().saturating_sub(20)] {
+    for start in [0u64, store.kept() / 2, store.kept().saturating_sub(20)] {
         out.clear();
-        let count = 20u32.min(store.kept().saturating_sub(start) as u32);
+        let count = store.kept().saturating_sub(start).min(20) as u32;
         store
             .window(start, count, &mut out)
             .map_err(|e| e.to_string())?;

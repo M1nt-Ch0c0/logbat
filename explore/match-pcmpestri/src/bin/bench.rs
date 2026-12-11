@@ -47,7 +47,7 @@ fn main() {
     assert_eq!(SP3.len(), 3);
     assert_eq!(SP16.len(), 16);
     assert!(SPP.contains(&b' '));
-    assert!(!std::is_x86_feature_detected!("avx512f"));
+    assert!(std::is_x86_feature_detected!("sse4.2"), "SSE4.2 required for this benchmark");
     assert_eq!(PCMPESTRI_EQUAL_ORDERED_IMM8, 0x0C);
 
     let hays = build_hays();

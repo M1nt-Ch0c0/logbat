@@ -5,11 +5,22 @@
 //! ASCII fold 只折 `A-Z`/`a-z`，不是 Unicode；fold 不走 `pcmpestri`。
 //! 结论见本目录 `DECISION.md`。
 
+#[cfg(target_arch = "x86_64")]
 mod sse;
 
 use logbat_types::{ByteOffset, ByteSpan, Error};
 
-pub use sse::PcmpestriTiming;
+#[derive(Clone, Copy, Debug)]
+pub struct PcmpestriTiming {
+    /// 结果喂回下一次输入的纳秒/次。含一次 xor 与 movd，比裸指令略高。
+    pub dependent_ns: f64,
+    /// 相邻调用互不依赖时的纳秒/次。
+    pub independent_ns: f64,
+    /// 依赖链的 TSC 周期/次。TSC 不一定等于睿频后的核心周期。
+    pub dependent_tsc_cycles: f64,
+    pub independent_tsc_cycles: f64,
+    pub tsc_hz: f64,
+}
 
 /// `pcmpestri` 的 imm8。
 ///

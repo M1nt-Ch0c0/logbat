@@ -120,3 +120,13 @@ fn assert_oracle(file: &[u8], pattern: &str, fold: bool) {
     rex.hits(file, &lines, &mut got).unwrap();
     assert_eq!(got, expect, "pattern {pattern:?} fold={fold}");
 }
+
+#[test]
+fn bulk_match_in_gap_does_not_hide_overlapping_span_match() {
+    let file = b"aaaaa";
+    let spans = [logbat_types::ByteSpan::new(1, 5)];
+    let rex = AutomataRex::compile("aaaa", false).unwrap();
+    let mut hits = Vec::new();
+    rex.hits(file, &spans, &mut hits).unwrap();
+    assert_eq!(hits, vec![0]);
+}

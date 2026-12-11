@@ -18,7 +18,7 @@
 
 ## 过滤
 
-字面量和 `recompute` 同一条规则：`parse_baseline` 取级别，`line_kept` 决定去留。包含项、排除项在不折叠时用 memmem 判断是否出现（和 `find_baseline` 的存在性一致）；ASCII 折叠走 `find_baseline`。只有级别、没有字面量时不读正文。
+字面量遵循 `recompute` 的规则。先用 `parse_baseline` 提取级别，过滤时先检查级别，再检查包含项和排除项。每片为每个词编译一次 `logbat_match::LiteralMatcher`，找到首次命中即可决定该词是否出现。只有级别条件时直接读取级别列。
 
 正则替换字面量条件：`line_kept(级别, 无包含, 无排除)` 并且这一行内容命中。`regex::bytes`，`unicode(false)`，`^` `$` 是行首行尾，按行喂 haystack，所以 `foo\nbar` 不能跨行。无效模式返回 `FuseError::Regex`，文本用编译错误，空的话填 `invalid pattern`。不按比赛字符串写分支：HIR 上是纯字面量就 memmem；能抽出长度至少 2 的必现字面量就先筛再确认；其余逐行正则。`Caught.*window` 走 Caught 和 window 两个必现字面量。
 

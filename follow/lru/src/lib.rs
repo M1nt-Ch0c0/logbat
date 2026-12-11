@@ -512,6 +512,7 @@ impl FollowStore for LruStore {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, FollowError> {
+        spec.validate().map_err(FollowError::Log)?;
         self.kept.clear();
         let n = self.starts.len();
         self.kept.reserve(n / 2);

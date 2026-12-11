@@ -577,11 +577,7 @@ impl LogStore for BlockStore {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, Error> {
-        for needle in spec.include.iter().chain(spec.exclude.iter()) {
-            if needle.is_empty() {
-                return Err(Error::EmptyNeedle);
-            }
-        }
+        spec.validate()?;
         self.kept.clear();
         let n = self.starts.len();
         if n == 0 {

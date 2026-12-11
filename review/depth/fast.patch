@@ -1,0 +1,88 @@
+--- a/crates/logbat-format/src/lib.rs
++++ b/crates/logbat-format/src/lib.rs
+@@ -130,6 +130,7 @@
+ }
+ 
+ pub struct Compiled {
++    threadtime_columns: Option<usize>,
+     split: CompiledSplit,
+     level_at: Option<usize>,
+     pid_at: Option<usize>,
+@@ -159,6 +160,10 @@
+         }
+     };
+     Ok(Compiled {
++        threadtime_columns: match &spec.split {
++            Split::Regex { pattern, columns } if pattern == THREADTIME => Some(*columns),
++            _ => None,
++        },
+         split,
+         level_at: spec.level_at,
+         pid_at: spec.pid_at,
+@@ -231,6 +236,15 @@
+             field(range);
+         };
+         let mut start = 0;
++        if let Some(columns) = self.threadtime_columns {
++            for _ in 1..columns {
++                let Some((a,b)) = find_threadtime(line,start) else { break };
++                emit(start..a);
++                start=b;
++            }
++            emit(start..text.len());
++            return meta;
++        }
+         match &self.split {
+             CompiledSplit::Plain => {}
+             CompiledSplit::Regex { re, columns } => {
+@@ -599,3 +613,50 @@
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ }
++
++#[inline(always)]
++fn is_ws(b: u8) -> bool {
++    b == b' ' || b.wrapping_sub(b'\t') <= (b'\r' - b'\t')
++}
++
++fn find_threadtime(bytes: &[u8], mut i: usize) -> Option<(usize, usize)> {
++    let n = bytes.len();
++    while i < n {
++        let c = bytes[i];
++        if is_ws(c) {
++            let start = i;
++            i += 1;
++            while i < n && is_ws(bytes[i]) {
++                i += 1;
++            }
++            if let Some(end) = colon_ws(bytes, i) {
++                return Some((start, end));
++            }
++            return Some((start, i));
++        }
++        if c == b':' {
++            if let Some(end) = colon_ws(bytes, i) {
++                return Some((i, end));
++            }
++        }
++        i += 1;
++    }
++    None
++}
++
++/// 从 `i` 起是 `:` 且后面至少一个空白时，返回这段结尾。
++#[inline(always)]
++fn colon_ws(bytes: &[u8], i: usize) -> Option<usize> {
++    if i < bytes.len() && bytes[i] == b':' {
++        let mut k = i + 1;
++        if k < bytes.len() && is_ws(bytes[k]) {
++            k += 1;
++            while k < bytes.len() && is_ws(bytes[k]) {
++                k += 1;
++            }
++            return Some(k);
++        }
++    }
++    None
++}
++

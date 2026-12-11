@@ -15,8 +15,10 @@ fn is_ws(b: u8) -> bool {
 }
 
 enum Kind {
-    Unset,
-    Plain,
+    Plain {
+        level_at: Option<usize>,
+        pid_at: Option<usize>,
+    },
     /// `\s+`，最多切 `columns - 1` 刀。
     Spaces {
         columns: usize,
@@ -53,7 +55,7 @@ pub struct Bytes {
     starts: Vec<usize>,
     /// 1 表示该行是合法 UTF-8。非法 UTF-8 不切。
     utf8: Vec<u8>,
-    kind: Kind,
+    kind: Option<Kind>,
     mark: String,
 }
 
@@ -71,14 +73,14 @@ impl Formats for Bytes {
             buf: Vec::new(),
             starts: Vec::new(),
             utf8: Vec::new(),
-            kind: Kind::Unset,
+            kind: None,
             mark: String::new(),
         }
     }
 
     fn set_format(&mut self, spec: &FormatSpec) -> Result<(), String> {
         let kind = compile_kind(spec)?;
-        self.kind = kind;
+        self.kind = Some(kind);
         Ok(())
     }
 
@@ -94,18 +96,14 @@ impl Formats for Bytes {
 
     fn columns(&self, index: usize) -> Result<Row, String> {
         let line = self.line(index).ok_or("out of range")?;
+        let kind = self.kind.as_ref().ok_or("no format")?;
         if self.utf8.get(index).copied() != Some(1) {
             return Ok(invalid_row(line));
         }
         // 整行已验证，分隔符都是 ASCII，切点落在字符边界上。
         let text = unsafe { std::str::from_utf8_unchecked(line) };
-        Ok(match &self.kind {
-            Kind::Unset => return Err("no format".into()),
-            Kind::Plain => Row {
-                fields: vec![text.to_string()],
-                level: None,
-                pid: None,
-            },
+        Ok(match kind {
+            Kind::Plain { level_at, pid_at } => finish(vec![text.to_string()], *level_at, *pid_at),
             Kind::Spaces {
                 columns,
                 level_at,
@@ -145,7 +143,7 @@ fn compile_kind(spec: &FormatSpec) -> Result<Kind, String> {
     let level_at = spec.level_at;
     let pid_at = spec.pid_at;
     match &spec.split {
-        Split::Plain => Ok(Kind::Plain),
+        Split::Plain => Ok(Kind::Plain { level_at, pid_at }),
         Split::Regex { pattern, columns } => {
             if *columns == 0 {
                 return Err("column count is 0".into());
@@ -222,7 +220,7 @@ fn finish(fields: Vec<String>, level_at: Option<usize>, pid_at: Option<usize>) -
         .and_then(|field| level_byte(field));
     let pid = pid_at
         .and_then(|idx| fields.get(idx))
-        .and_then(|field| field.parse().ok());
+        .and_then(|field| logbat_format::parse_pid(field));
     Row { fields, level, pid }
 }
 
@@ -531,6 +529,15 @@ mod tests {
                 expect(spec, line);
             }
         }
+    }
+
+    #[test]
+    fn plain_metadata_and_unconfigured_invalid_utf8() {
+        let mut fmt = Bytes::open();
+        fmt.append(&[0xff]);
+        assert!(fmt.columns(0).is_err());
+        expect(&FormatSpec { pid_at: Some(0), ..FormatSpec::plain() }, b"123");
+        expect(&FormatSpec { level_at: Some(0), ..FormatSpec::plain() }, b"E");
     }
 
     #[test]

@@ -129,7 +129,7 @@ fn cut(compiled: &Compiled, line: &[u8]) -> Row {
     let pid = compiled
         .pid_at
         .and_then(|idx| fields.get(idx))
-        .and_then(|field| field.parse().ok());
+        .and_then(|field| logbat_format::parse_pid(field));
     Row { fields, level, pid }
 }
 

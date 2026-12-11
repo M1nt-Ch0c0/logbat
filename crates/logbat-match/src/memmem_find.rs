@@ -6,7 +6,7 @@ use memchr::memmem::Finder;
 
 use logbat_types::{ByteOffset, ByteSpan, Error};
 
-use crate::util::{eq_at, has_ascii_letter, push_hit, rarity};
+use crate::util::{check_input, eq_at, has_ascii_letter, push_hit, rarest_index};
 
 pub fn find_memmem(
     base: ByteOffset,
@@ -15,9 +15,7 @@ pub fn find_memmem(
     ascii_case_fold: bool,
     out: &mut Vec<ByteSpan>,
 ) -> Result<(), Error> {
-    if needle.is_empty() {
-        return Err(Error::EmptyNeedle);
-    }
+    check_input(base, hay, needle)?;
     if hay.len() < needle.len() {
         return Ok(());
     }
@@ -151,18 +149,4 @@ fn try_fold(
     if eq_at(hay, start, needle, true) {
         push_hit(out, base, start, needle.len());
     }
-}
-
-fn rarest_index(needle: &[u8]) -> usize {
-    let mut best_i = 0;
-    let mut best_s = i16::MIN;
-    for (i, &b) in needle.iter().enumerate() {
-        // 短语里不要把空格当锚。
-        let s = if b == b' ' { -1 } else { rarity(b) };
-        if s > best_s {
-            best_s = s;
-            best_i = i;
-        }
-    }
-    best_i
 }

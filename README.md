@@ -1,22 +1,46 @@
 # logbat
 
-日志处理内核。只提供切行、threadtime 解析、字面匹配、过滤集合和行索引，外加可复跑的测试与基准。
+logbat 是可嵌入的 Rust 日志后端。应用可以打开或跟随多个来源，按字段筛选、查找、翻页和打书签，导出固定修订，或保存带视图的版本化归档。
 
-语义在 [CONTRACT.md](CONTRACT.md)。类型在 `crates/logbat-types`。组合路径在 `crates/logbat`：按 1 MiB 切块扫描，再解析、按级别和字面量融合过滤，返回保留行的起始偏移。lognote 只作只读行为参考，本仓库不改它。
+从 `logbat_session::Backend` 进入版本化 API。原有的 `logbat_session::Session` 同步调用也使用该后端。[公共入口和可运行示例](crates/logbat-session/src/lib.rs) · [四步实施规格与验收](BACKEND-V1.md) · [LogNote 与双平台产品验收场景](acceptance/README.md)
+
+底层组合路径 `pipeline_offsets` 按 1 MiB 切块扫描，再解析、按级别和字面量过滤，返回保留行的起始偏移。[内核语义](CONTRACT.md) · [组合路径](crates/logbat)
+
+## 启动客户端
+
+需要 Rust 1.85.1 和 Python 3.10 或更新版本。从仓库根目录运行：
+
+```sh
+cargo build --release --locked -p logbat-session --bin logbat-bridge
+python client/serve.py --open-browser
+```
+
+浏览器通过回环地址连接当前工作区，启动链接中的随机令牌授权本次会话。本机文件经上传后交给 Rust，窗口按页读取。设备采集依赖主机可用的 Android platform-tools。命令采集直接启动指定程序，采集卷默认保存在用户主目录下的 `Logbat Captures`，可通过 `--capture-dir` 更改。
+
+macOS 和 Windows 也提供系统 WebView 启动入口：
+
+```sh
+python -m pip install -r client/desktop-requirements.txt
+python client/serve.py --desktop
+```
+
+客户端实现、静态 UX 原型与实际测试记录分别见 [客户端](client/)、[交互设计稿](design/client-workbench.html) 和 [验收场景](acceptance/README.md)。
 
 ## 假设
 
 - 行终结符只有 LF 和 CRLF。裸 CR 算内容。
 - 一条物理行是一条记录，不拼接堆栈续行。
-- 偏移是 `u64`。过滤集合的行号空间是 `u32`。
+- 会话字节偏移、稳定行序号和分页位置都使用 `u64`。独立的 `logbat-filter` 位图算子使用 `u32` 行号。
 - ASCII 大小写折叠不是 Unicode casefold。
 - 正则使用 Rust `regex` crate（字节模式、关闭 Unicode），不兼容 Java 正则。
-- 性能目标是本机 Windows x86-64（AVX2）。标量路径始终保留，运行时检测一次后再走 SIMD。
+- Windows x86-64（AVX2）是历史参考平台；扫描和位图计数可在运行时选择可用的 AVX-512 子集，并保留较窄指令及标量路径。
 
 ## 命令
 
 ```text
-cargo test --workspace
+cargo test --workspace --locked
+cargo test -p logbat-session --locked
+cargo bench -p logbat-session --bench session --locked
 cargo test -p logbat-scan
 cargo bench -p logbat-scan
 ```
@@ -24,3 +48,7 @@ cargo bench -p logbat-scan
 `cargo bench` 的 harness 自己计时，不使用 criterion。release 配置见根 `Cargo.toml`。
 
 采用项和决定性数字在 [RESULTS.md](RESULTS.md)。Linux 原始记录在各 crate 的 `data/results.json`，Windows 复跑在同目录的 `results-windows.json`。
+
+本轮 Linux 云环境的正确性复核、各方案重测和后端组合建议见 [后端复审](REVIEW.md)。
+
+整套进程内后端的数据流、接口边界、端到端实测和迁移次序见[后端设计](BACKEND.md)。

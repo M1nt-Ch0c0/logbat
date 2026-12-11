@@ -11,23 +11,11 @@ use std::time::Instant;
 
 use logbat_types::{ByteOffset, ByteSpan};
 
-use crate::PCMPESTRI_EQUAL_ORDERED_IMM8;
+use crate::{PcmpestriTiming, PCMPESTRI_EQUAL_ORDERED_IMM8};
 
 /// 一次探测四个互不重叠的窗口，用来挡住未命中时的指令延迟。
 /// 命中则退回单窗口，避免漏掉窗口内的重叠命中。
 const MISS_LANES: usize = 4;
-
-#[derive(Clone, Copy, Debug)]
-pub struct PcmpestriTiming {
-    /// 结果喂回下一次输入的纳秒/次。含一次 xor 与 movd，比裸指令略高。
-    pub dependent_ns: f64,
-    /// 相邻调用互不依赖时的纳秒/次。
-    pub independent_ns: f64,
-    /// 依赖链的 TSC 周期/次。TSC 不一定等于睿频后的核心周期。
-    pub dependent_tsc_cycles: f64,
-    pub independent_tsc_cycles: f64,
-    pub tsc_hz: f64,
-}
 
 /// # Safety
 ///

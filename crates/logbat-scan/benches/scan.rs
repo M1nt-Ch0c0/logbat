@@ -6,7 +6,7 @@ use logbat_types::{
     ScanFn, ScanState, SEED_BENCH,
 };
 use logbat_scan::{
-    scan_avx2, scan_dispatch, scan_dispatch_detect_every_call, scan_memchr, scan_scalar,
+    scan_avx2, scan_avx512, scan_dispatch, scan_dispatch_detect_every_call, scan_memchr, scan_scalar,
 };
 
 struct Cand {
@@ -74,7 +74,52 @@ fn time_scan(f: ScanFn, buf: &[u8], warmup: u64, iters: u64) -> Timed {
     }
 }
 
+// 定向 A/B：同一对计时相邻，第二遍以相反顺序运行。对齐偏移写进每个样本。
+fn compare_widths(reverse: bool) {
+    let mut data = generate((64 << 20) + 128);
+    let aligned = data.as_ptr().align_offset(64);
+    for offset in [0, 1, 31] {
+        data[aligned + offset + 3] = b'\n';
+    }
+    let mut pair: [(&str, ScanFn); 2] = [("avx2", scan_avx2), ("avx512bw", scan_avx512)];
+    if reverse {
+        pair.reverse();
+    }
+    let mut samples = Vec::new();
+    for size in [16, 32, 48, 63, 64, 65, 80, 95, 96, 127, 128, 129, 160, 192, 256,
+                 512, 4096, 8 << 20, 64 << 20] {
+        let offsets: &[usize] = if size <= 4096 { &[0, 1, 31] } else { &[0] };
+        for &offset in offsets {
+            let input = &data[aligned + offset..aligned + offset + size];
+            let (warmup, iters) = match size {
+                0..=512 => (2000, 100_000),
+                4096 => (200, 20_000),
+                _ if size == 8 << 20 => (2, 12),
+                _ => (1, 3),
+            };
+            let mut expected = Vec::new();
+            let state = scan_scalar(0, input, ScanState::default(), true, &mut expected);
+            assert!(expected.iter().any(|line| line.terminator_len != 0));
+            for &(name, scan) in &pair {
+                let mut got = Vec::new();
+                assert_eq!(scan(0, input, ScanState::default(), true, &mut got), state);
+                assert_eq!(got, expected);
+                let timed = time_scan(scan, input, warmup, iters);
+                samples.push(sample_from_elapsed("scan-widths", name, size as u64,
+                    timed.lines, iters, timed.elapsed_ns, "runtime",
+                    &format!("SEED_BENCH mixed, LF present, address_mod_64={offset}, reverse={reverse}, warmup={warmup}")));
+            }
+        }
+    }
+    let path = PathBuf::from(std::env::var_os("LOGBAT_SCAN_REPORT").expect("set LOGBAT_SCAN_REPORT for A/B"));
+    write_report(&path, &Machine::current(), &samples).expect("write width comparison");
+}
+
 fn main() {
+    if let Ok(order) = std::env::var("LOGBAT_SCAN_AB") {
+        assert!(order == "ab" || order == "ba", "expected ab or ba");
+        return compare_widths(order == "ba");
+    }
     let cands = [
         Cand {
             name: "scalar",
@@ -90,6 +135,11 @@ fn main() {
             name: "avx2",
             dispatch: "avx2",
             f: scan_avx2,
+        },
+        Cand {
+            name: "avx512bw",
+            dispatch: "detect-avx512bw",
+            f: scan_avx512,
         },
         Cand {
             name: "dispatch",
@@ -136,7 +186,7 @@ fn main() {
     }
 
     let notes = format!(
-        "SEED_BENCH Newline::Mixed；8MiB 平均行长 {avg:.1} B。alloc_bytes 是该规模从空 Vec 调用一次后的容量字节，计时复用该容量。8MiB 取 3 轮（每轮热身 3 次、计时 20 次）的中位耗时。64MiB 热身 1 次、计时 3 次。detect-every-call 的计时包含 is_x86_feature_detected(avx2)。"
+        "SEED_BENCH Newline::Mixed；8MiB 平均行长 {avg:.1} B。alloc_bytes 是该规模从空 Vec 调用一次后的容量字节，计时复用该容量。8MiB 取 3 轮（每轮热身 3 次、计时 20 次）的中位耗时。64MiB 热身 1 次、计时 3 次。detect-every-call 的计时包含运行时 ISA 选择。"
     );
 
     for (i, c) in cands.iter().enumerate() {
@@ -220,7 +270,8 @@ fn main() {
         samples.push(s);
     }
 
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/results.json");
+    let path = std::env::var_os("LOGBAT_SCAN_REPORT").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/results.json"));
     let machine = Machine::current();
     write_report(&path, &machine, &samples).expect("write results.json");
     eprintln!("wrote {}", path.display());

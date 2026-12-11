@@ -409,7 +409,7 @@ fn product(a: &[Vec<u8>], b: &[Vec<u8>]) -> Option<Vec<Vec<u8>>> {
 }
 
 fn repeat_one(lit: &[u8], n: u32) -> Option<Vec<u8>> {
-    let n = (n as usize).min(32);
+    let n = n as usize;
     if lit.is_empty() || lit.len().saturating_mul(n) > 64 {
         return None;
     }

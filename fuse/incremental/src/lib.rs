@@ -637,6 +637,7 @@ impl FusedStore for Store {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, FuseError> {
+        spec.validate().map_err(FuseError::Log)?;
         self.refresh()?;
         self.mode = Mode::Literal {
             level: spec.level,

@@ -123,7 +123,6 @@ fn main() {
         std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("avx2"),
         "this bench is the BMI2/AVX2 measurement"
     );
-    assert!(!std::is_x86_feature_detected!("avx512f"));
 
     let mut buf = Vec::new();
     append_threadtime(&mut buf, 200_000, SEED_BENCH, 0, Newline::Lf);

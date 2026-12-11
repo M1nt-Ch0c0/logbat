@@ -90,4 +90,12 @@ jne    <loop>
 
 `explore/popcnt-count` 在同一台 i5-14500 上、默认 release（没有 `+popcnt`）里看到：`u64::count_ones` 被编成 SSE2 SWAR（`psrlw` / `pand` / `psadbw`），不是 `popcnt`。15625 个 word 的求和，10% 和 50% 上 `_popcnt64` 比 SWAR 快 54% 以上，两次运行都超过事先定的 15%。手写 `popcnt rcx, rcx` 也更快，但比 intrinsic 省不了那一次搬寄存器，不采用。
 
-主线在 `is_x86_feature_detected!("popcnt")` 为真时用 `_popcnt64`，否则仍用 `count_ones`。不给整个 crate 加 `target-feature=+popcnt`。
+最初的主线在 `is_x86_feature_detected!("popcnt")` 为真时用 `_popcnt64`，否则仍用 `count_ones`。不给整个 crate 加 `target-feature=+popcnt`。
+
+## Xeon Platinum 8573C 上的向量基数
+
+`BitmapCandidates::from_words` 和公共算子 `popcount_words` 使用同一分派。少于 64 个 word 时优先使用 POPCNT；更大的位图在支持 AVX-512VPOPCNTDQ 时使用 `vpopcntq`，缺少该扩展仍走 POPCNT 或可移植计数。宽路径读完整的 64 字节块，在 Rust 中累加剩余的 0 至 7 个 word。AVX 代码在返回时执行 `vzeroupper`。
+
+正反序各两轮，输入相同，分别调用独立保留的 `popcount_words_narrow` 和 `popcount_words_avx512`。8 个 word 时窄路径中位耗时 5.66 ns，宽路径 13.58 ns；64、65、128、512、15,625 个 word 上，四轮都是宽路径较快。100 万 bit 的 15,625 个 word 上，逐轮窄/宽耗时比的中位数为 3.28。8 MiB 输入的中位数为 1.51，但宽路径只领先两轮；64 个 word 的阈值在更大的、受内存带宽影响的输入上仍属外推。
+
+`review/isa/popcount-v2-1.json` 至 `popcount-v2-4.json` 记录最终向量实现。较早的 `popcount-1.json` 至 `popcount-4.json` 测量的是原型，原型在 ZMM 指令之后没有清理向量上半部，8 个 word 耗时中位数为 273 ns。用 `LOGBAT_POPCOUNT_AB=ab` 或 `ba` 选择顺序，`LOGBAT_POPCOUNT_REPORT` 指定输出，运行 `cargo bench -p logbat-filter --bench popcount --locked` 可复测。[原始结果](../../review/isa/)

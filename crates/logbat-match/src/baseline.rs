@@ -2,7 +2,7 @@
 
 use logbat_types::{ByteOffset, ByteSpan, Error};
 
-use crate::util::{byte_eq, push_hit};
+use crate::util::{check_input, byte_eq, push_hit};
 
 pub fn find_baseline(
     base: ByteOffset,
@@ -11,9 +11,7 @@ pub fn find_baseline(
     ascii_case_fold: bool,
     out: &mut Vec<ByteSpan>,
 ) -> Result<(), Error> {
-    if needle.is_empty() {
-        return Err(Error::EmptyNeedle);
-    }
+    check_input(base, hay, needle)?;
     let n = needle.len();
     if hay.len() < n {
         return Ok(());

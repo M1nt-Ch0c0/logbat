@@ -1,0 +1,14 @@
+{
+  "TRG-05": {
+    "status": "pass",
+    "environment": "Linux Chromium and Rust bridge",
+    "bridgeSha256": "d7c6ebd45ed08065e1cc30fdd659e992bcef0f18cd6ba7043e9ae9aa91e7b783",
+    "observed": {
+      "pinnedAfterRestart": true,
+      "runsAfterCancel": 0,
+      "confirmedRuns": 1,
+      "recordedArgument": "日志 argument with spaces",
+      "presentAfterDeleteAndRestart": false
+    }
+  }
+}

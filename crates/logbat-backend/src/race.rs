@@ -26,7 +26,7 @@ pub struct RaceSample {
     pub score_ns: u128,
 }
 
-/// 生成至少 `min_len` 字节的初始日志，以及固定的 800 行追加。
+/// 生成约 `min_len` 字节的初始日志，以及固定的 800 行追加。
 pub fn race_buffers(min_len: usize) -> (Vec<u8>, Vec<u8>) {
     let mut probe = Vec::new();
     append_threadtime(&mut probe, 1000, SEED_BENCH, 0, Newline::Mixed);
@@ -81,16 +81,16 @@ pub fn run_race<S: LogStore>(name: &str, initial: Vec<u8>, extra: &[u8]) -> Race
 
     let mut rng = XorShift64::new(SEED_BENCH);
     let mut queries = Vec::with_capacity(100_000);
-    let limit = len.max(1);
-    for _ in 0..100_000 {
-        queries.push(rng.next_u64() % limit);
+    if len > 0 {
+        for _ in 0..100_000 {
+            queries.push(rng.next_u64() % len);
+        }
     }
     let t = Instant::now();
     let mut acc = 0u64;
     for off in &queries {
-        if let Ok(line) = store.line_at_offset(black_box(*off)) {
-            acc = acc.wrapping_add(line);
-        }
+        let line = store.line_at_offset(black_box(*off)).expect("in-range offset");
+        acc = acc.wrapping_add(line);
     }
     let lookup_ns = t.elapsed().as_nanos();
     black_box(acc);

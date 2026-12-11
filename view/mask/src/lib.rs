@@ -569,23 +569,24 @@ impl View for Mask {
     }
 
     fn find_next(&mut self) -> Option<u64> {
-        let found = self.kept.iter().copied().find(|&idx| {
-            self.cursor.is_none_or(|cursor| idx > cursor) && self.find_hit(idx)
-        });
-        if found.is_some() {
-            self.cursor = found;
+        if self.find.terms.is_empty() {
+            return None;
         }
-        found
+        let start = self.cursor.map_or(0, |cursor| self.kept.partition_point(|&id| id <= cursor));
+        let found = self.kept[start..].iter().copied().find(|&idx| query_hit_line(&self.find, &self.store, idx as usize))?;
+        self.cursor = Some(found);
+        Some(found)
     }
 
     fn find_prev(&mut self) -> Option<u64> {
-        let found = self.kept.iter().copied().rev().find(|&idx| {
-            self.cursor.is_some_and(|cursor| idx < cursor) && self.find_hit(idx)
-        });
-        if found.is_some() {
-            self.cursor = found;
+        if self.find.terms.is_empty() {
+            return None;
         }
-        found
+        let cursor = self.cursor?;
+        let end = self.kept.partition_point(|&id| id < cursor);
+        let found = self.kept[..end].iter().rev().copied().find(|&idx| query_hit_line(&self.find, &self.store, idx as usize))?;
+        self.cursor = Some(found);
+        Some(found)
     }
 
     fn save_preset(&mut self, name: &str) {
@@ -609,15 +610,6 @@ impl View for Mask {
         let (spec, marks) = logbat_view::read_view_file(path)?;
         self.set_view(&spec)?;
         Ok(marks)
-    }
-}
-
-impl Mask {
-    fn find_hit(&self, idx: u64) -> bool {
-        if self.find.terms.is_empty() {
-            return false;
-        }
-        query_hit_line(&self.find, &self.store, idx as usize)
     }
 }
 

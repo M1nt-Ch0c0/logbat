@@ -1,0 +1,2 @@
+# This upstream-generated migration fixture is verified byte-for-byte.
+crates/logbat-session/tests/fixtures/lognote_1_2_recents.xml -text

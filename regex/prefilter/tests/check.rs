@@ -209,3 +209,39 @@ fn assert_same(file: &[u8], lines: &[ByteSpan], pattern: &str, fold: bool) {
         rex.route()
     );
 }
+
+#[test]
+fn fixed_repetition_keeps_full_count() {
+    let mut file = Vec::new();
+    for n in [31, 32, 33, 34, 65, 66] {
+        file.extend_from_slice(&b"ab".repeat(n));
+        file.push(b'\n');
+    }
+    let lines = content_spans(&file);
+    for pattern in ["(?:ab){33}", "(?:ab){65}", "(?i:ab){33}"] {
+        assert_same(&file, &lines, pattern, false);
+    }
+}
+
+#[test]
+fn bulk_matches_are_confined_to_supplied_spans() {
+    let file = b"1111222333";
+    let lines = [ByteSpan::new(2, 5), ByteSpan::new(5, 8)];
+    assert_same(file, &lines, "[0-9]+[0-9]", false);
+    // 较长的分支会越过第一行的末尾。
+    let file = b"alpha\nbeta";
+    assert_same(file, &content_spans(file), "alpha\nbeta|alpha|beta|gamma|delta", false);
+}
+
+#[test]
+fn ambiguous_gaps_agree_with_line_regex() {
+    let file = b"left.bad.left12right\nleft12345right\nLEFTxleft00RIGHT\n\
+                 start middle middle end\nend middle start\n";
+    let lines = content_spans(file);
+    let single = "left[0-9]{1,2}right";
+    let multi = "start.*middle.*end";
+    assert_eq!(PrefilterRex::compile(single, true).unwrap().route(), "gap");
+    assert_eq!(PrefilterRex::compile(multi, false).unwrap().route(), "prefilter");
+    assert_same(file, &lines, single, true);
+    assert_same(file, &lines, multi, false);
+}

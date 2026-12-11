@@ -7,5 +7,10 @@ description = "读入竞速的接口和裁判。方案自己实现 Ingest，不�
 publish = false
 
 [dependencies]
+command-group = "5"
+tempfile = { version = "3", default-features = false }
 logbat-scan = { path = "../logbat-scan" }
 logbat-types = { path = "../logbat-types" }
+
+[dev-dependencies]
+same-file = "1"

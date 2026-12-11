@@ -14,7 +14,7 @@ fn u2(line: &[u8], i: usize) -> u8 {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
-fn mask16(p: *const u8, digit_mask: &[i8; 16], expect: &[i8; 16]) -> bool {
+unsafe fn mask16(p: *const u8, digit_mask: &[i8; 16], expect: &[i8; 16]) -> bool {
     use core::arch::x86_64::*;
     unsafe {
         let v = _mm_loadu_si128(p as *const __m128i);
@@ -83,7 +83,7 @@ const YEAR_EXPECT: [i8; 16] = [
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
-fn try_noyear(line: &[u8]) -> Option<(TimeOfDay, usize)> {
+unsafe fn try_noyear(line: &[u8]) -> Option<(TimeOfDay, usize)> {
     if line.len() < 16 || !mask16(line.as_ptr(), &NOYEAR_DIGIT, &NOYEAR_EXPECT) {
         return None;
     }
@@ -114,7 +114,7 @@ fn try_noyear(line: &[u8]) -> Option<(TimeOfDay, usize)> {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
-fn try_year(line: &[u8]) -> Option<(TimeOfDay, usize)> {
+unsafe fn try_year(line: &[u8]) -> Option<(TimeOfDay, usize)> {
     if line.len() < 21 || !mask16(line.as_ptr(), &YEAR_DIGIT, &YEAR_EXPECT) {
         return None;
     }
@@ -154,10 +154,12 @@ fn try_year(line: &[u8]) -> Option<(TimeOfDay, usize)> {
     ))
 }
 
+/// # Safety
+/// 调用前必须确认当前 CPU 支持 AVX2。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
-pub fn parse_avx2_hot(base: ByteOffset, line: &[u8]) -> ParsedLine {
+pub unsafe fn parse_avx2_hot(base: ByteOffset, line: &[u8]) -> ParsedLine {
     if let Some((time, i)) = try_noyear(line) {
         return finish(base, line, i, time);
     }

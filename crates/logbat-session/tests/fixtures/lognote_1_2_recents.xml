@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">
+<properties>
+<entry key="0_SHOW_LOG">timeout</entry>
+<entry key="0_TOKEN_FILTER_logcat_PID"></entry>
+<entry key="0_HIGHLIGHT_LOG_CHECK">true</entry>
+<entry key="0_TOKEN_FILTER_logcat_TID"></entry>
+<entry key="0_BOOKMARKS">2,</entry>
+<entry key="0_SEARCH_LOG"></entry>
+<entry key="0_TOKEN_FILTER_logcat_Tag"></entry>
+<entry key="0_TOKEN_CHECK_logcat_Tag">true</entry>
+<entry key="0_SHOW_LOG_CHECK">true</entry>
+<entry key="RECENT_VERSION">1</entry>
+<entry key="0_HIGHLIGHT_LOG"></entry>
+<entry key="0_TOKEN_CHECK_logcat_TID">true</entry>
+<entry key="0_SEARCH_MATCH_CASE">true</entry>
+<entry key="0_PATH">/tmp/logbat-parity.69xxYm/case.log</entry>
+<entry key="0_TOKEN_CHECK_logcat_PID">true</entry>
+</properties>

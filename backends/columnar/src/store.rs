@@ -211,14 +211,7 @@ impl LogStore for ColumnarStore {
     }
 
     fn set_filter(&mut self, spec: &FilterSpec<'_>) -> Result<u64, Error> {
-        if spec
-            .include
-            .iter()
-            .chain(spec.exclude.iter())
-            .any(|needle| needle.is_empty())
-        {
-            return Err(Error::EmptyNeedle);
-        }
+        spec.validate()?;
         self.kept.clear();
         if spec.include.is_empty() && spec.exclude.is_empty() {
             // 竞速第二次过滤只有级别。这里不读 bytes。

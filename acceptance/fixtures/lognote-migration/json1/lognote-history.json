@@ -1,0 +1,19 @@
+{
+  "version": "1",
+  "recentFilters": {
+    "showLogFilters": [
+      "timeout",
+      "retry"
+    ],
+    "tokenLogFilterMap": {
+      "示例分号_PID": []
+    },
+    "boldLogs": [],
+    "findLogs": [
+      "idle"
+    ]
+  },
+  "recentFiles": {
+    "fileItems": []
+  }
+}

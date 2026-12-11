@@ -1,0 +1,35 @@
+name: Desktop client
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 build --release --locked -p logbat-session --bin logbat-bridge
+      - run: cargo +1.85.1 test --locked -p logbat-session
+      - run: python -m pip install -r client/desktop-requirements.txt pyinstaller
+      - run: python client/build_bundle.py
+      - name: Open and filter a UTF-8 file in the extracted release
+        timeout-minutes: 4
+        run: python client/native_smoke.py --bundle dist/Logbat-${{ runner.os }}.zip --report native-smoke.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Logbat-${{ runner.os }}
+          if-no-files-found: error
+          path: dist/Logbat-${{ runner.os }}.zip
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('native-smoke.json') != ''
+        with:
+          name: WebView-smoke-${{ runner.os }}
+          path: native-smoke.json
