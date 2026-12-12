@@ -126,7 +126,7 @@ def measure(args, pw, path, total, kept, run):
                                  'http_ms':timing['responseEnd'], 'to_headers_ms':timing['responseStart']})
             page.on('requestfinished',finished)
             page.goto(origin)
-            opener=page.locator('.noFile button[data-do=open]')
+            opener=page.locator('#launch button[data-do=open]')
             opener.wait_for()
             base=process_memory(browser,proc)
             with page.expect_file_chooser() as chooser:

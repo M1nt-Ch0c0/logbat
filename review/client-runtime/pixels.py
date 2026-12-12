@@ -127,7 +127,7 @@ def browser_run(args, work, run):
                     },true);""")
                     page.goto(origin)
                     with page.expect_file_chooser() as fc:
-                        page.locator('.noFile [data-do=open]').click()
+                        page.locator('#launch [data-do=open]').click()
                     def operation(stage):
                         if stage=='open':
                             fc.value.set_files(args.fixture)
@@ -159,6 +159,8 @@ def main():
     p.add_argument('--jar',type=Path,required=True)
     p.add_argument('--classes',type=Path,required=True)
     p.add_argument('--bridge',type=Path,default=ROOT/'target/release/logbat-bridge')
+    p.add_argument('--baseline-client',type=Path,help='optional earlier client/ directory')
+    p.add_argument('--baseline-bridge',type=Path,help='release executable for the earlier client')
     p.add_argument('--java',default='java')
     p.add_argument('--chromium',default='/usr/bin/chromium')
     p.add_argument('--output',type=Path,required=True)
@@ -175,15 +177,27 @@ def main():
         for src in srcs:shutil.copy2(src,Path(snapshot)/src.name)
         files={p.name:fingerprint(Path(snapshot)/p.name) for p in srcs}
         args.host=Path(snapshot)/'serve.py';args.bridge=Path(snapshot)/args.bridge.name
+        order=[('lognote',java_run,args,{'LogNote.jar':fingerprint(args.jar),
+               'VisibleLogNote.class':fingerprint(args.classes/'VisibleLogNote.class')}),
+               ('logbat',browser_run,args,files)]
+        if args.baseline_client or args.baseline_bridge:
+            if not (args.baseline_client and args.baseline_bridge):
+                p.error('supply both baseline paths')
+            old=argparse.Namespace(**vars(args))
+            old.output=args.output/'baseline'
+            old.output.mkdir(exist_ok=True)
+            old.host=args.baseline_client.resolve()/'serve.py'
+            old.bridge=args.baseline_bridge.resolve()
+            baseline=[old.host.parent/src.name for src in srcs[:-1]]+[old.bridge]
+            order.append(('baseline',browser_run,old,{p.name:fingerprint(p) for p in baseline}))
         for i in range(args.pairs):
-            order=[('lognote',java_run),('logbat',browser_run)]
-            if i%2:order.reverse()
-            for name,fn in order:
+            if i:
+                order=order[1:]+order[:1]
+            for name,fn,config,code in order:
                 with tempfile.TemporaryDirectory() as work:
-                    metrics=fn(args,Path(work),i+1)
+                    metrics=fn(config,Path(work),i+1)
                 out.write(json.dumps({'engine':name,'pair':i+1,'metrics':metrics,
-                    'code':files if name=='logbat' else {'LogNote.jar':fingerprint(args.jar),
-                    'VisibleLogNote.class':fingerprint(args.classes/'VisibleLogNote.class')}},ensure_ascii=False)+'\n')
+                    'code':code},ensure_ascii=False)+'\n')
                 out.flush()
                 print(i+1,name,[(s['stage'],round(s['first_matching_capture_ms'],1)) for s in metrics],flush=True)
 
