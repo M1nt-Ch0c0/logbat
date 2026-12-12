@@ -1,5 +1,5 @@
 use super::storage::{Blob, Class, Pool, Tree, Weight};
-use super::{Error, Result, SourceKey};
+use super::{Error, ReadScope, Result, SourceKey};
 use std::sync::Arc;
 
 pub(super) const SLOTS: usize = 256;
@@ -41,7 +41,7 @@ impl Record {
         }
     }
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Bits([u64; SLOTS / 64]);
 impl Bits {
     pub fn set(&mut self, i: usize, on: bool) {
@@ -144,18 +144,22 @@ impl Page {
         })?;
         Ok(self.encoding.decode(&buf))
     }
-    pub fn visit(
-        &self,
-        selected: &Bits,
-        mut f: impl FnMut(usize, Record) -> Result<()>,
-    ) -> Result<()> {
-        let mut data = [0; WIDTH * SLOTS];
+    fn load(&self, data: &mut [u8; WIDTH * SLOTS]) -> Result<()> {
         let mut pos = 0;
         self.data.visit(0, self.data.len(), |b| {
             data[pos..pos + b.len()].copy_from_slice(b);
             pos += b.len();
             Ok(())
         })?;
+        Ok(())
+    }
+    pub fn visit(
+        &self,
+        selected: &Bits,
+        mut f: impl FnMut(usize, Record) -> Result<()>,
+    ) -> Result<()> {
+        let mut data = [0; WIDTH * SLOTS];
+        self.load(&mut data)?;
         let width = self.encoding.width();
         for slot in selected.indices() {
             f(slot, self.encoding.decode(&data[slot * width..]))?;
@@ -251,6 +255,57 @@ impl Rows {
         let after = page.as_ref().map_or(0, |p| p.marks.count());
         self.tree.set(n, page, pool)?;
         self.bookmark_count = self.bookmark_count - before + after;
+        Ok(())
+    }
+    /// Resolve a pane rank only at page boundaries. Even a spilled page is
+    /// read once. The visitor returns false to stop without touching later rows.
+    pub fn scan(
+        &self,
+        mut rank: u64,
+        forward: bool,
+        scope: ReadScope,
+        id_at: impl Fn(u64) -> Option<u64>,
+        mut visit: impl FnMut(u64, Record) -> Result<bool>,
+    ) -> Result<()> {
+        let mut data = [0; WIDTH * SLOTS];
+        while let Some(first) = id_at(rank) {
+            let number = first / SLOTS as u64;
+            let page = self.tree.get(number).ok_or(Error::Stale)?;
+            page.load(&mut data)?;
+            let width = page.encoding.width();
+            let start = first as usize % SLOTS;
+            let count = if forward { SLOTS - start } else { start + 1 };
+            for offset in 0..count {
+                let i = if forward {
+                    start + offset
+                } else {
+                    start - offset
+                };
+                let selected = match scope {
+                    ReadScope::Full => page.live.has(i),
+                    ReadScope::Filtered => page.kept.has(i),
+                    ReadScope::Bookmarks => page.marks.has(i),
+                    ReadScope::FilteredWithBookmarks => page.kept.has(i) || page.marks.has(i),
+                };
+                if !selected {
+                    if offset == 0 {
+                        return Err(Error::Stale);
+                    }
+                    continue;
+                }
+                let record = page.encoding.decode(&data[i * width..]);
+                if !visit(number * SLOTS as u64 + i as u64, record)? {
+                    return Ok(());
+                }
+                if forward {
+                    rank += 1;
+                } else if rank > 0 {
+                    rank -= 1;
+                } else {
+                    return Ok(());
+                }
+            }
+        }
         Ok(())
     }
     pub fn visit_pages(&self, mut f: impl FnMut(u64, &Page) -> Result<()>) -> Result<()> {

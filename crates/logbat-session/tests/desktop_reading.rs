@@ -429,3 +429,179 @@ fn grouped_bookmarks_commit_once_and_roll_back_across_pages() {
     assert_eq!(off.view, marked.view + 1);
     assert_eq!(backend.snapshot(off).unwrap().len(true), 0);
 }
+
+#[test]
+fn disk_scans_obey_pane_order_cursor_and_bookmarks_after_eviction() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("scan.log");
+    let text = (0..900)
+        .map(|i| format!("{i} {}\r\n", if i % 7 == 0 { "hit" } else { "-" }))
+        .collect::<String>();
+    fs::write(&path, text).unwrap();
+    let backend = Backend::new(Options {
+        storage: Storage::Disk(tmp.path().into()),
+        limits: Limits {
+            batch: 512,
+            segment: 121,
+            read_window: 89,
+            ..Default::default()
+        },
+        scrollback: Some(700),
+        ..Default::default()
+    })
+    .unwrap();
+    let session = backend
+        .start_open(&[path], None)
+        .unwrap()
+        .wait()
+        .unwrap()
+        .session;
+    let marks = [201, 252, 255, 256, 511, 513, 899];
+    backend.set_bookmarks(session, &marks, true).unwrap();
+    let rev = backend
+        .set_read_filter(
+            session,
+            1,
+            ViewSpec::default(),
+            vec![rule(ReadField::Raw, "HIT", false, false)],
+        )
+        .unwrap();
+    let snap = backend.snapshot(rev).unwrap();
+    for scope in [
+        ReadScope::Full,
+        ReadScope::Filtered,
+        ReadScope::FilteredWithBookmarks,
+        ReadScope::Bookmarks,
+    ] {
+        let pane = snap.read_pane(scope).unwrap();
+        let expected = (200..900u64)
+            .filter(|i| match scope {
+                ReadScope::Full => true,
+                ReadScope::Filtered => i % 7 == 0,
+                ReadScope::FilteredWithBookmarks => i % 7 == 0 || marks.contains(i),
+                ReadScope::Bookmarks => marks.contains(i),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(pane.len() as usize, expected.len());
+        let pivot = expected.len() / 2;
+        let cursor = RowId {
+            session,
+            sequence: expected[pivot],
+        };
+        for (forward, from) in [
+            (true, None),
+            (false, None),
+            (true, Some(cursor)),
+            (false, Some(cursor)),
+        ] {
+            let mut seen = Vec::new();
+            let hit = pane
+                .find_matching(from, forward, |b| {
+                    seen.push(
+                        std::str::from_utf8(b)
+                            .unwrap()
+                            .split_once(' ')
+                            .unwrap()
+                            .0
+                            .parse::<u64>()
+                            .unwrap(),
+                    );
+                    false
+                })
+                .unwrap();
+            assert!(hit.is_none());
+            let mut wanted = match (forward, from) {
+                (_, None) => expected.clone(),
+                (true, _) => expected[pivot + 1..].to_vec(),
+                (false, _) => expected[..pivot].to_vec(),
+            };
+            if !forward {
+                wanted.reverse();
+            }
+            assert_eq!(seen, wanted);
+        }
+        let PageResult::Page { rows, next, .. } = pane
+            .page(
+                1,
+                PageLimits {
+                    rows: 701,
+                    bytes: 65536,
+                },
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(next, pane.len());
+        assert_eq!(
+            rows.iter().map(|r| r.id.sequence).collect::<Vec<_>>(),
+            expected[1..]
+        );
+    }
+    backend.set_bookmarks_only(session, 1, true).unwrap();
+    let cleared = backend.set_view(session, 2, ViewSpec::default()).unwrap();
+    assert_eq!(
+        backend.snapshot(cleared).unwrap().len(true),
+        marks.len() as u64
+    );
+    backend.set_bookmarks_only(session, 2, false).unwrap();
+    assert_eq!(backend.status().matches, 700);
+    assert_eq!(snap.len(true), 100);
+    assert_eq!(backend.usage().working, 0);
+}
+
+#[test]
+fn folded_raw_filter_and_find_share_unicode_expansions_and_lossy_bytes() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("fold.log");
+    let mut data = "A B 1 2 D t: STRASSE\nA B 1 2 I t: Straße\nA B 1 2 E t: STRASSE\nsſ\n"
+        .as_bytes()
+        .to_vec();
+    data.extend_from_slice(b"\xffSS\n");
+    fs::write(&path, data).unwrap();
+    let b = Backend::new(Options::default()).unwrap();
+    let session = b
+        .start_open(
+            &[path],
+            Some(Settings {
+                format: NamedFormat::threadtime(),
+                ..Default::default()
+            }),
+        )
+        .unwrap()
+        .wait()
+        .unwrap()
+        .session;
+    let rev = b
+        .set_read_filter(
+            session,
+            1,
+            ViewSpec {
+                min_level: Some(b'I'),
+                ..Default::default()
+            },
+            vec![rule(ReadField::Raw, "ß", false, false)],
+        )
+        .unwrap();
+    let snap = b.snapshot(rev).unwrap();
+    let filtered = snap.read_pane(ReadScope::Filtered).unwrap();
+    assert_eq!(sequences(&filtered), [1, 2, 3, 4]);
+    for (pattern, seq) in [("straße", 2), ("�ss", 4), ("ſſ", 4)] {
+        assert_eq!(
+            filtered
+                .find_text_id(None, false, pattern, false, false)
+                .unwrap()
+                .unwrap()
+                .sequence,
+            seq
+        );
+    }
+    let invalid = RowId {
+        session,
+        sequence: 0,
+    };
+    assert!(matches!(
+        filtered.find_text_id(Some(invalid), true, "s", false, false),
+        Err(Error::Stale)
+    ));
+}

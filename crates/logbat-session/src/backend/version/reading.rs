@@ -65,7 +65,9 @@ impl Snapshot {
             custom,
             &draft.pool,
         )?;
-        draft.page_using(0, limits, true, |n| draft.rows.id_at(n, false))
+        draft.page_using(0, limits, true, ReadScope::Full, |n| {
+            draft.rows.id_at(n, false)
+        })
     }
     pub fn message_column(&self) -> usize {
         self.version.plan.message_column()
@@ -175,7 +177,7 @@ impl ReadPane<'_> {
     pub fn page(&self, start: u64, limits: PageLimits) -> Result<PageResult> {
         self.snapshot
             .version
-            .page_using(start, limits, true, |p| self.id_at(p))
+            .page_using(start, limits, true, self.scope, |p| self.id_at(p))
     }
 
     pub fn find_next(&self, after: Option<RowId>) -> Result<Option<DisplayRow>> {
@@ -253,7 +255,7 @@ impl ReadPane<'_> {
         })
         .transpose()
     }
-    fn find_matching_id(
+    pub(super) fn find_matching_id(
         &self,
         cursor: Option<RowId>,
         forward: bool,
@@ -263,29 +265,32 @@ impl ReadPane<'_> {
         let rank = cursor
             .map(|id| self.rank_of(id)?.ok_or(Error::Stale))
             .transpose()?;
-        let mut end = if forward {
+        let start = if forward {
             rank.map_or(0, |p| p + 1)
+        } else if let Some(pos) = rank.unwrap_or(self.len()).checked_sub(1) {
+            pos
         } else {
-            rank.unwrap_or(self.len())
+            return Ok(None);
         };
-        let mut reader = Reader::default();
-        loop {
-            let pos = if forward {
-                end
-            } else if end > 0 {
-                end - 1
-            } else {
-                return Ok(None);
-            };
-            let Some(id) = self.id_at(pos) else {
-                return Ok(None);
-            };
-            let r = v.rows.at(id)?.ok_or(Error::Stale)?;
-            if reader.with_line(v, r, |b| Ok(predicate(b)))? {
-                return Ok(Some(v.row_id(id)));
-            }
-            end = if forward { pos + 1 } else { pos };
-        }
+        let mut reader = Reader {
+            backwards: !forward,
+            ..Reader::default()
+        };
+        let mut result = None;
+        v.rows.scan(
+            start,
+            forward,
+            self.scope,
+            |pos| self.id_at(pos),
+            |id, r| {
+                if reader.with_line(v, r, |b| Ok(predicate(b)))? {
+                    result = Some(v.row_id(id));
+                    return Ok(false);
+                }
+                Ok(true)
+            },
+        )?;
+        Ok(result)
     }
 
     /// Text exports append LF after each selected row. Message mode takes the

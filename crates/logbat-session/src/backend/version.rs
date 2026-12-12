@@ -10,7 +10,16 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+// Decide once when compiling an immutable view, including empty field rules.
+#[derive(PartialEq, Eq)]
+enum FilterInput {
+    All,
+    RawAndLevel,
+    Fields,
+}
+
 pub(super) struct Plan {
+    filter_input: FilterInput,
     pub settings: Settings,
     pub rules: Vec<FieldRule>,
     pub custom: Option<Arc<CustomFormat>>,
@@ -28,7 +37,10 @@ impl Plan {
         mut emit: impl FnMut(std::ops::Range<usize>),
     ) -> logbat_format::FieldMetadata {
         let named = &self.settings.format;
-        let (Some(seps), Ok(text)) = (&named.legacy_separators, std::str::from_utf8(bytes)) else {
+        let Some(seps) = &named.legacy_separators else {
+            return self.format.visit_fields(bytes, emit);
+        };
+        let Ok(text) = std::str::from_utf8(bytes) else {
             return self.format.visit_fields(bytes, emit);
         };
         let mut meta = logbat_format::FieldMetadata {
@@ -168,13 +180,29 @@ impl Plan {
                     Error::invalid(error)
                 }
             })?;
-        Ok(Arc::new(Self {
-            conditions: rules
+        let conditions = rules
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.pattern.is_empty())
+            .map(|(i, r)| Condition::compile(i, r, &settings.format, message_column, expr))
+            .collect::<Result<Vec<_>>>()?;
+        let spec = &settings.view;
+        let filter_input = if conditions.is_empty() && *spec == ViewSpec::default() {
+            FilterInput::All
+        } else if spec.columns.is_empty()
+            && spec.packages.is_empty()
+            && (spec.min_level.is_none() || custom.is_none())
+            && rules
                 .iter()
-                .enumerate()
-                .filter(|(_, r)| !r.pattern.is_empty())
-                .map(|(i, r)| Condition::compile(i, r, &settings.format, message_column, expr))
-                .collect::<Result<Vec<_>>>()?,
+                .all(|r| r.field == ReadField::Raw || r.pattern.is_empty())
+        {
+            FilterInput::RawAndLevel
+        } else {
+            FilterInput::Fields
+        };
+        Ok(Arc::new(Self {
+            filter_input,
+            conditions,
             rules: rules.to_vec(),
             custom,
             format,
@@ -279,6 +307,7 @@ impl Sources {
 #[derive(Default)]
 pub(super) struct Reader {
     cache: Option<(SourceKey, u64, Vec<u8>, Charge)>,
+    backwards: bool,
 }
 impl Reader {
     pub fn with_line<T>(
@@ -331,21 +360,27 @@ impl Reader {
             }
         }
         self.cache = None;
-        let wanted = (pool.limits().read_window as u64)
-            .min(raw.end - start)
-            .max(len);
+        // Preload toward the next record. A reverse search otherwise reloads
+        // a forward window on every row when the source has spilled to disk.
+        let available = if self.backwards {
+            end - raw.base
+        } else {
+            raw.end - start
+        };
+        let wanted = (pool.limits().read_window as u64).min(available).max(len);
         let (size, charge) = match pool.reserve(Class::Working, wanted) {
             Ok(charge) => (wanted, charge),
             Err(_) if wanted > len => (len, pool.reserve(Class::Working, len)?),
             Err(e) => return Err(e),
         };
         let mut bytes = Vec::with_capacity(usize::try_from(size).map_err(|_| Error::Overflow)?);
-        raw.visit(start, start + size, |b| {
+        let base = if self.backwards { end - size } else { start };
+        raw.visit(base, base + size, |b| {
             bytes.extend_from_slice(b);
             Ok(())
         })?;
-        let result = f(&bytes[..len as usize]);
-        self.cache = Some((key, start, bytes, charge));
+        let result = f(&bytes[(start - base) as usize..(end - base) as usize]);
+        self.cache = Some((key, base, bytes, charge));
         result
     }
 }
@@ -456,16 +491,25 @@ impl Version {
     }
     fn keeps_bytes(&self, row: Record, bytes: &[u8]) -> Result<bool> {
         let spec = &self.plan.settings.view;
-        if self.plan.conditions.is_empty()
-            && spec.columns.is_empty()
-            && spec.min_level.is_none()
-            && spec.packages.is_empty()
-        {
+        // Raw conditions do not need field offsets. Level-only views need
+        // metadata, except for custom mappings that inspect the level text.
+        if self.plan.filter_input == FilterInput::RawAndLevel {
+            if !self
+                .plan
+                .conditions
+                .iter()
+                .all(|r| r.accepts(&self.plan, bytes, &[]))
+            {
+                return Ok(false);
+            }
+            let level = spec
+                .min_level
+                .and_then(|_| self.visit_row_fields(row, bytes, |_| {}).level);
             return Ok(logbat_view::keeps_fields(
                 &self.plan.view,
                 bytes,
                 |_| None,
-                None,
+                level,
                 None,
             ));
         }
@@ -535,20 +579,21 @@ impl Version {
         if self.plan.settings.bookmarks_only && !marked {
             return Ok(false);
         }
-        if self.plan.conditions.is_empty() && self.plan.settings.view == ViewSpec::default() {
+        if self.plan.filter_input == FilterInput::All {
             return Ok(true);
-        }
-        let limit = self.pool.limits().parse_line;
-        if row.end - row.start > limit {
-            return Err(Error::LineLimit {
-                source: row.source,
-                start: row.start,
-                end: row.end,
-                limit,
-            });
         }
         if let Some((start, bytes)) = batch {
             if row.start >= start {
+                // Reader::with_line enforces this limit on the non-batch path.
+                let limit = self.pool.limits().parse_line;
+                if row.end - row.start > limit {
+                    return Err(Error::LineLimit {
+                        source: row.source,
+                        start: row.start,
+                        end: row.end,
+                        limit,
+                    });
+                }
                 return self.keeps_bytes(
                     row,
                     &bytes[(row.start - start) as usize..(row.end - start) as usize],
@@ -564,16 +609,28 @@ impl Version {
     ) -> Result<()> {
         let old = self.rows.clone();
         let mut reader = Reader::default();
+        let unfiltered = only.is_none() && self.plan.filter_input == FilterInput::All;
         old.visit_pages(|n, p| {
             check()?;
             let mut next = p.clone();
-            p.visit(&p.live, |i, r| {
-                if only.is_none_or(|k| r.source == k) {
-                    next.kept
-                        .set(i, self.keeps_with(r, p.marks.has(i), None, &mut reader)?);
-                }
-                Ok(())
-            })?;
+            if unfiltered {
+                next.kept = if self.plan.settings.bookmarks_only {
+                    p.marks.clone()
+                } else {
+                    p.live.clone()
+                };
+            } else {
+                p.visit(&p.live, |i, r| {
+                    if only.is_none_or(|k| r.source == k) {
+                        next.kept
+                            .set(i, self.keeps_with(r, p.marks.has(i), None, &mut reader)?);
+                    }
+                    Ok(())
+                })?;
+            }
+            if next.kept == p.kept {
+                return Ok(());
+            }
             self.rows.set_page(n, next, &self.pool)
         })
     }
@@ -942,37 +999,14 @@ impl Snapshot {
     }
     fn find(&self, cursor: Option<RowId>, forward: bool) -> Result<Option<DisplayRow>> {
         let v = &self.version;
-        let position = cursor
-            .map(|r| match self.locate(r)? {
-                Location::Visible { position, .. } => Ok(position),
-                _ => Err(Error::Stale),
-            })
-            .transpose()?;
-        let mut i = if forward {
-            position.map_or(0, |p| p + 1)
-        } else {
-            position.unwrap_or(v.rows.len(true))
-        };
-        loop {
-            if !forward {
-                if i == 0 {
-                    return Ok(None);
-                }
-                i -= 1;
-            }
-            let Some(id) = v.rows.id_at(i, true) else {
-                return Ok(None);
-            };
-            let r = v.rows.at(id)?.unwrap();
-            if v.read_line(r, |b| Ok(v.plan.find.matches(b)))? {
-                return v
-                    .render(id, r, v.pool.limits().page_bytes)
-                    .map(|(r, _)| Some(r));
-            }
-            if forward {
-                i += 1;
-            }
-        }
+        let pane = self.read_pane(ReadScope::Filtered)?;
+        let hit = pane.find_matching_id(cursor, forward, |b| v.plan.find.matches(b))?;
+        hit.map(|id| {
+            let r = v.rows.at(id.sequence)?.ok_or(Error::Stale)?;
+            v.render(id.sequence, r, v.pool.limits().page_bytes)
+                .map(|(row, _)| row)
+        })
+        .transpose()
     }
     pub fn export_to(&self, selection: Selection, mut writer: impl Write) -> Result<()> {
         self.version.export(
@@ -1036,7 +1070,7 @@ impl Version {
         flush(&mut span, false)
     }
     pub fn page(&self, start: u64, limits: PageLimits) -> Result<PageResult> {
-        self.page_using(start, limits, false, |position| {
+        self.page_using(start, limits, false, ReadScope::Filtered, |position| {
             self.rows.id_at(position, true)
         })
     }
@@ -1045,6 +1079,7 @@ impl Version {
         start: u64,
         limits: PageLimits,
         normalize_short: bool,
+        scope: ReadScope,
         id_at: impl Fn(u64) -> Option<u64>,
     ) -> Result<PageResult> {
         if limits.rows == 0 {
@@ -1056,26 +1091,24 @@ impl Version {
         let mut next = start;
         let mut reader = Reader::default();
         let mut output = self.pool.reserve(Class::Working, 0)?;
-        while rows.len() < limits.rows.min(cap.page_rows) {
-            let Some(id) = id_at(next) else {
-                break;
-            };
-            let r = self.rows.at(id)?.unwrap();
+        let max_rows = limits.rows.min(cap.page_rows);
+        self.rows.scan(start, true, scope, id_at, |id, r| {
             match self.render_with(id, r, remaining, &mut reader, normalize_short) {
                 Ok((row, cost, allocation)) => {
                     output.absorb(allocation);
                     remaining -= cost;
                     rows.push(row);
                     next += 1;
+                    Ok(rows.len() < max_rows)
                 }
                 Err(Error::PageLimit { .. } | Error::LineLimit { .. } | Error::Limit { .. })
                     if !rows.is_empty() =>
                 {
-                    break
+                    Ok(false)
                 }
-                Err(e) => return Err(e),
+                Err(e) => Err(e),
             }
-        }
+        })?;
         if rows.is_empty() {
             Ok(PageResult::End { revision: self.rev })
         } else {
@@ -1105,45 +1138,73 @@ impl Version {
         };
         reader.with_line(self, r, |bytes| {
             let max = self.plan.settings.format.columns.len() + 1;
-            let mut allocation = self.pool.reserve(
-                Class::Working,
-                (size_of::<DisplayRow>()
-                    + max
-                        * (size_of::<String>()
-                            + size_of::<Vec<usize>>()
-                            + size_of::<std::ops::Range<usize>>())) as u64,
-            )?;
-            let mut ranges = Vec::with_capacity(max);
-            let meta = self.visit_row_fields(r, bytes, |field| ranges.push(field));
-            if normalize_short && ranges.len() != max - 1 {
-                ranges.clear();
-                ranges.resize(max - 1, 0..0);
+            let overhead = size_of::<DisplayRow>()
+                + max
+                    * (size_of::<String>()
+                        + size_of::<Vec<usize>>()
+                        + size_of::<std::ops::Range<usize>>());
+            // Built-in formats fit on the stack. Wider schemas must reserve
+            // scratch space before allocating the range buffer.
+            let mut inline = [const { 0..0 }; 8];
+            let mut wide;
+            let mut reserved = None;
+            let ranges = if max <= inline.len() {
+                &mut inline[..max]
+            } else {
+                reserved = Some(self.pool.reserve(Class::Working, overhead as u64)?);
+                wide = vec![0..0; max];
+                &mut wide[..]
+            };
+            let mut count = 0;
+            let meta = self.visit_row_fields(r, bytes, |field| {
+                ranges[count] = field;
+                count += 1;
+            });
+            if normalize_short && count != max - 1 {
+                count = max - 1;
+                ranges[..count].fill(0..0);
                 ranges[self.plan.message_column()] = 0..bytes.len();
             }
+            let ranges = &ranges[..count];
             let process = meta
                 .pid
                 .and_then(|pid| self.sources[&r.source].processes.get(&pid));
             let mut used = process.map_or(0, String::len);
-            if used > limit {
-                return Err(err());
-            }
-            allocation.grow(used as u64)?;
-            let mut columns = Vec::new();
-            for range in &ranges {
-                let raw = &bytes[range.clone()];
+            // Account for all display text before allocating any strings.
+            // One reservation per ordinary row replaces one per column.
+            for range in ranges {
                 let length = if meta.valid_utf8 {
-                    raw.len()
+                    range.len()
                 } else {
-                    raw.utf8_chunks()
+                    bytes[range.clone()]
+                        .utf8_chunks()
                         .map(|c| c.valid().len() + usize::from(!c.invalid().is_empty()) * 3)
                         .sum()
                 };
                 used = used.checked_add(length).ok_or(Error::Overflow)?;
-                if used > limit {
-                    return Err(err());
+            }
+            if used > limit {
+                return Err(err());
+            }
+            let mut allocation = match reserved {
+                Some(mut charge) => {
+                    charge.grow(used as u64)?;
+                    charge
                 }
-                allocation.grow(length as u64)?;
-                columns.push(String::from_utf8_lossy(raw).into_owned());
+                None => self.pool.reserve(
+                    Class::Working,
+                    overhead.checked_add(used).ok_or(Error::Overflow)? as u64,
+                )?,
+            };
+            let mut columns = Vec::with_capacity(count);
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                for range in ranges {
+                    columns.push(text[range.clone()].to_owned());
+                }
+            } else {
+                for range in ranges {
+                    columns.push(String::from_utf8_lossy(&bytes[range.clone()]).into_owned());
+                }
             }
             let mut raw_hits = Vec::new();
             self.plan.find.visit_spans(bytes, |span| {
@@ -1159,7 +1220,7 @@ impl Version {
             raw_hits.sort_unstable_by_key(|r| (r.start, r.end));
             raw_hits.dedup();
             used += raw_hits.len() * size_of::<std::ops::Range<usize>>();
-            let mut highlights = Vec::new();
+            let mut highlights = Vec::with_capacity(count);
             for range in ranges {
                 let mut hits = Vec::new();
                 for hit in &raw_hits {

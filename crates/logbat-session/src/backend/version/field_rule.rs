@@ -140,15 +140,7 @@ impl Matcher {
                 .any(|w| w == pattern.as_bytes()),
             Matcher::Folded { needle, prefix } => {
                 let mut k = 0;
-                let mut chars = input
-                    .utf8_chunks()
-                    .flat_map(|c| {
-                        c.valid()
-                            .chars()
-                            .chain((!c.invalid().is_empty()).then_some('\u{fffd}'))
-                    })
-                    .flat_map(char::to_uppercase);
-                chars.any(|ch| {
+                let mut advance = |ch| {
                     while k > 0 && needle[k] != ch {
                         k = prefix[k - 1];
                     }
@@ -156,7 +148,23 @@ impl Matcher {
                         k += 1;
                     }
                     k == needle.len()
-                })
+                };
+                // The needle has already undergone full Unicode expansion.
+                // ASCII input can feed that same automaton one byte at a time.
+                if input.is_ascii() {
+                    return input
+                        .iter()
+                        .any(|b| advance(char::from(b.to_ascii_uppercase())));
+                }
+                input
+                    .utf8_chunks()
+                    .flat_map(|c| {
+                        c.valid()
+                            .chars()
+                            .chain((!c.invalid().is_empty()).then_some('\u{fffd}'))
+                    })
+                    .flat_map(char::to_uppercase)
+                    .any(advance)
             }
         }
     }
