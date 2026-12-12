@@ -1,12 +1,26 @@
-# logbat
+# Logbat
 
-logbat 是可嵌入的 Rust 日志后端。应用可以打开或跟随多个来源，按字段筛选、查找、翻页和打书签，导出固定修订，或保存带视图的版本化归档。
+Logbat 是一款桌面日志查看器。可同时查看筛选结果与全文，跟随本地文件，或通过 ADB 读取 Android 设备日志。
+
+## Preview 1
+
+从 [GitHub Releases](https://github.com/M1nt-Ch0c0/logbat/releases/tag/v0.1.0-preview.1) 下载对应系统的压缩包。Windows 解压整个目录后启动 `Logbat.exe`，保留同目录下的依赖。macOS 解压后将 `Logbat.app` 拖到“应用程序”。预览包未使用发行证书签名，未做 Apple 公证。
+
+- 拖入日志文件即可打开。按住 Shift 拖入可追加到当前标签。
+- 点选或拖选整行。按住 Ctrl（macOS 用 ⌘）增减选中行，按住 Shift 扩选。复制保留原始行内容。双击查看原文，可单独复制文字。
+- 右上角可切换紧凑模式。右下角可切换自动换行，关闭时横向滚动查看长行。
+- 列表对单行显示最多 4 KiB 预览。单行超过 16 MiB 时请在原文详情中分段复制或导出文件。
+- 设备采集需另装 Android platform-tools。跟随本地文件时，停止后重新读取会从头追加，并保留已有记录。
+
+## Rust 后端
+
+可嵌入的 Rust 日志后端支持多个来源、按字段筛选、查找、翻页、书签、导出固定修订和版本化归档。
 
 从 `logbat_session::Backend` 进入版本化 API。原有的 `logbat_session::Session` 同步调用也使用该后端。[公共入口和可运行示例](crates/logbat-session/src/lib.rs) · [四步实施规格与验收](BACKEND-V1.md) · [LogNote 与双平台产品验收场景](acceptance/README.md)
 
 底层组合路径 `pipeline_offsets` 按 1 MiB 切块扫描，再解析、按级别和字面量过滤，返回保留行的起始偏移。[内核语义](CONTRACT.md) · [组合路径](crates/logbat)
 
-## 启动客户端
+## 从源码启动客户端
 
 需要 Rust 1.85.1 和 Python 3.10 或更新版本。从仓库根目录运行：
 

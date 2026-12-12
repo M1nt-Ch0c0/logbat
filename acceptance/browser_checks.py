@@ -87,9 +87,32 @@ def daily(w):
 
 
 def navigation(w):
-    w.load();w.condition('timeout');w.ids([0,1]);w.row(1).click();w.act('locate')
+    w.p.locator('#welcome').wait_for()
+    require(w.p.locator('.controlDeck').is_visible(),False)
+    w.load()
+    w.ids(list(range(6)))
+    require(w.network[('page',200)],1)
+    full=w.p.locator('[data-scroll=full]').element_handle()
+    w.condition('timeout');w.ids([0,1])
+    w.row(1).locator('.match').wait_for()
+    w.row(1,'full').locator('.match').wait_for()
+    require(full.evaluate('el=>el.isConnected'),True)
+    w.row(1).click();w.act('locate')
     w.p.locator('tr[data-pane="full"][data-idx="1"][aria-selected="true"]').wait_for();w.ids(list(range(6)),'full')
-    w.ids([0,1]);return '原行 1，前后为 0 与 2'
+    require(w.network[('page',200)],2)
+    w.ids([0,1])
+    w.p.keyboard.press('Control+f')
+    w.p.locator('#findQ').fill('timeout')
+    for key,row in [('Enter',0),('Enter',1),('Shift+Enter',0)]:
+        w.p.keyboard.press(key)
+        w.p.locator(f'tr[data-pane=full][data-idx="{row}"][aria-selected=true]').wait_for()
+    w.p.keyboard.press('Escape')
+    w.p.locator('#dlg').wait_for(state='hidden')
+    require(w.p.evaluate('document.activeElement.dataset.scroll'),'full')
+    w.menu('文件','closeFile')
+    w.p.locator('#recentFiles [data-do="reopen:0"]').click()
+    w.ids([0,1])
+    return '原行 1，前后为 0 与 2。查找、关闭和重新打开后保留筛选。'
 
 
 def layouts(w):
@@ -99,9 +122,61 @@ def layouts(w):
     w.act('both');w.ids(list(range(6)),'full');w.ids([2]);return 'rotated, swapped, hidden and restored'
 
 
+def preview_regex(w):
+    w.load()
+    w.condition('timeout')
+    w.ids([0,1])
+    w.menu('工具','regex')
+    expr=w.p.locator('#regexExpr')
+    expr.fill('(?<=code)42')
+    w.act('testRegex')
+    w.p.locator('#dlgError').wait_for()
+    expr.fill('code[0-9]+')
+    w.act('testRegex')
+    w.p.locator('#rxResult .count').wait_for()
+    require(w.p.locator('#rxResult .count').inner_text(),'1')
+    require(w.p.locator('#dlgError').count(),0)
+    w.ids([0,1])
+    w.act('useRegex')
+    w.ids([3])
+    w.menu('着色','newColor')
+    w.p.locator('#colorPattern').fill('timeout')
+    w.act('colorPreview')
+    w.p.locator('#colorPreview .count').wait_for()
+    require(w.p.locator('#colorPreview .count').inner_text(),'2')
+    w.p.keyboard.press('Escape')
+    w.ids([3])
+    require(w.export(),b'panic code42\n')
+    return {'regexHits':[3],'colorPreview':2,'exportAfterPreview':[3]}
+
+
+def invalid_after_slow_filter(w):
+    # A success delayed in transit still changes the scope used by Rust for
+    # export. The last successful filter must be shown even if the next fails.
+    w.p.evaluate("""()=>{
+        const request=window.logbatRequest;
+        window.logbatRequest=async(...args)=>{
+            const reply=await request(...args);
+            const obj=JSON.parse(args[1].body);
+            if(obj.op==='filter' && obj.rules[0]?.pattern==='idle')
+                await new Promise(resolve=>window.releaseFilter=resolve);
+            return reply;
+        };
+    }""")
+    w.condition('idle',regex=True)
+    w.p.wait_for_function("()=>!!window.releaseFilter")
+    w.condition('[',regex=True)
+    w.p.evaluate('window.releaseFilter()')
+    w.p.locator('#quickStatus.error').wait_for()
+    w.ids([2])
+    require(w.export(),b'idle\n')
+    return [2]
+
+
 def error_filter(w):
     w.load();w.condition('timeout',regex=True);w.ids([0,1]);w.condition('[',regex=True);w.p.locator('#quickStatus.error').wait_for();w.ids([0,1])
-    w.condition(r'alpha\|beta',regex=True);w.ids([4]);w.condition('panic',regex=True);w.ids([3]);return [[0,1],[4],[3]]
+    w.condition(r'alpha\|beta',regex=True);w.ids([4]);w.condition('panic',regex=True);w.ids([3])
+    return [[0,1],[4],[3],invalid_after_slow_filter(w)]
 
 
 def color_find(w):
@@ -189,7 +264,18 @@ def rtl(w):
     w.load();w.menu('视图','settings');w.p.locator('#pTheme').select_option('dark');w.p.locator('#pSize').select_option('14');w.act('submit')
     require(w.p.locator('body').get_attribute('class'),'dark')
     require(w.p.evaluate("document.body.style.getPropertyValue('--log')"),'14px')
-    w.p.reload();w.p.locator('body.dark').wait_for();return 'dark + 14px retained across reload'
+    def saved(response):
+        if not response.url.endswith('/api'):return False
+        data=response.request.post_data_json
+        return data.get('op')=='prefsSet' and data.get('key')=='prefs' and data['value']['compact']
+    with w.p.expect_response(saved):w.act('compact')
+    w.p.reload();w.p.locator('body.dark.compact').wait_for()
+    require(w.p.locator('#compact').get_attribute('aria-pressed'),'true')
+    w.act('settings');require(w.p.locator('#pDensity').input_value(),'compact')
+    require(w.p.locator('#pSize').input_value(),'14')
+    w.p.locator('#pDensity').select_option('normal');w.act('submit')
+    require(w.p.locator('#compact').get_attribute('aria-pressed'),'false')
+    return 'dark + 14px + compact retained across reload, standard restored from settings'
 
 
 def invalid_jump(w):
@@ -206,7 +292,23 @@ def memory_rows(w,n=400_000):
     w.p.locator(f'tr[data-pane="full"][data-idx="{docrow}"][aria-selected=true]').wait_for(timeout=15000)
     ms=round((time.monotonic()-start)*1000,2);count=w.p.locator('tr[data-pane]').count()
     if count>500:raise AssertionError(f'oversized DOM {count}')
-    return {'fileRows':n,'firstVisibleMs':round(first*1000,2),'jumpMs':ms,'renderedRows':count}
+    def visible_rows():
+        require(w.row(docrow,'full').get_attribute('aria-selected'),'true')
+        rows=w.p.locator('[data-scroll=full]').evaluate('''el=>{
+            const top=el.querySelector('th').getBoundingClientRect().bottom;
+            const bottom=el.getBoundingClientRect().top+el.clientHeight;
+            return [...el.querySelectorAll('tr[data-idx]')].filter(row=>{
+                const rect=row.getBoundingClientRect();
+                return rect.top>=top && rect.bottom<=bottom;
+            }).map(row=>Number(row.dataset.idx));
+        }''')
+        require(docrow in rows,True)
+        return len(rows)
+    standard=visible_rows();w.act('compact');compact=visible_rows()
+    if compact<=standard:raise AssertionError('compact mode did not fit more rows')
+    w.act('compact');require(visible_rows(),standard)
+    return {'fileRows':n,'firstVisibleMs':round(first*1000,2),'jumpMs':ms,'renderedRows':count,
+            'standardRows':standard,'compactRows':compact}
 
 
 def scrolling(w):
@@ -251,7 +353,8 @@ def reload_file(w):
     change.value.set_files(path);w.ids([0,1],'full')
     require([w.row(i,'full').locator('td').last.text_content() for i in range(2)],['new','last'])
     require(w.p.locator('#sourceTabs .srcTab').count(),1)
-    return {'before':['old'],'after':['new','last'],'tabs':1}
+    w.menu('文件','closeFile');w.p.locator('#welcome').wait_for()
+    return {'before':['old'],'after':['new','last'],'tabs':1,'sameFile':reload_review(w)}
 
 
 def native_filename(w):
@@ -266,7 +369,13 @@ def native_filename(w):
 def bulk_bookmarks(w):
     w.load();w.row(0,'full').click();w.row(3,'full').click(modifiers=['Control']);w.menu('编辑','bookmark')
     w.menu('筛选','onlyBooks');w.ids([0,3]);w.row(0).click();w.row(3).click(modifiers=['Control']);w.menu('编辑','bookmark');w.ids([])
-    require(w.export('full','source'),(w.data/'six.log').read_bytes());return {'marked':[0,3],'remaining':[],'identicalExport':True}
+    require(w.network[('bookmark',200)],2)
+    require(w.export('full','source'),(w.data/'six.log').read_bytes())
+    result={'marked':[0,3],'remaining':[],'identicalExport':True}
+    if (w.data/'400k.log').exists():
+        w.menu('文件','closeFile');w.p.locator('#welcome').wait_for()
+        result['large']=large_bookmarks(w)
+    return result
 
 
 def help_screen(w):
@@ -307,20 +416,16 @@ def live_history(w):
     if w.p.locator('button[data-do=follow]').first.inner_text().strip()=='跟随最新':w.act('follow')
     pos=200042;w.menu('编辑','jump');w.p.locator('#goNum').fill(str(pos));w.act('submit')
     cell=w.row(pos,'full').locator('td').last;cell.wait_for(timeout=30000);cell.click()
-    sample=cell.text_content()[:10]
-    if not sample:raise AssertionError('history row has empty text')
-    bounds=cell.evaluate("""(td,t)=>{const n=td.firstChild;const r=document.createRange();r.setStart(n,0);r.setEnd(n,t.length);const b=r.getBoundingClientRect();return [b.left+.3,b.right-.3,b.top+b.height/2]}""",sample)
-    left,right,y=bounds;w.p.mouse.move(left,y);w.p.mouse.down();w.p.mouse.move(right,y,steps=12);w.p.mouse.up()
+    with path.open('rb') as src:
+        sample=next(line for i,line in enumerate(src) if i==pos).rstrip(b'\r\n').decode('utf-8','replace')
+    # Dragging across part of the body selects the original record in full.
+    box=cell.bounding_box()
+    w.p.mouse.move(box['x']+8,box['y']+10);w.p.mouse.down()
+    w.p.mouse.move(box['x']+42,box['y']+10,steps=6);w.p.mouse.up()
     def verify(stage):
-        observed=w.p.evaluate('getSelection().toString()')
-        if observed!=sample:
-            metrics=w.p.locator('[data-scroll=full]').evaluate("""el=>{
-                const rr=[...el.querySelectorAll('tr[data-idx]')],s=getSelection();
-                return {first:rr.at(0)?.dataset.idx,last:rr.at(-1)?.dataset.idx,scrollTop:el.scrollTop,
-                        selected:rr.filter(r=>r.getAttribute('aria-selected')==='true').map(r=>r.dataset.idx),
-                        selectionType:s.type,follow:document.querySelector('button[data-do=follow]')?.textContent};
-            }""")
-            raise AssertionError(f'{stage}: selected {observed!r}, expected {sample!r}; viewport={metrics}')
+        observed=w.p.locator('tr[data-pane=full][aria-selected=true]').evaluate_all("rows=>rows.map(r=>Number(r.dataset.idx))")
+        if observed!=[pos]:raise AssertionError(f'{stage}: selected {observed!r}, expected {[pos]}')
+        require(w.p.evaluate('getSelection().toString()'),'')
     verify('before stream')
     # Use the same stream generator as the CAP cases, at a real wall-clock rate.
     with path.open('ab') as destination:
@@ -509,6 +614,45 @@ def import_xml(w):
     return {'xmlSha256Unchanged':digest,'combinedIds':[0,1,2],'bookmark':[2]}
 
 
+def row_interactions(w):
+    lines=[f'01-02 10:00:00.000  101  11 I Net   : {"odd" if i%2 else "even"} {i}' for i in range(360)]
+    lines[3]+=' 长消息'*40
+    lines[34]+='x'*5000
+    (w.data/'rows.log').write_text('\n'.join(lines),encoding='utf-8')
+    w.load('rows.log',len(lines))
+    sc=w.p.locator('[data-scroll=full]')
+    def copy(ids):
+        require(w.p.evaluate('getSelection().toString()'),'')
+        w.p.keyboard.press('Control+c')
+        w.p.wait_for_function("async text=>(await navigator.clipboard.readText()).replaceAll('\\r','')===text",
+                              arg='\n'.join(lines[i] for i in ids))
+    def point(i):
+        box=w.row(i,'full').locator('td').last.bounding_box()
+        return box['x']+12,box['y']+10
+    if not sc.evaluate('el=>el.scrollWidth>el.clientWidth'):raise AssertionError('missing horizontal scroll range')
+    sc.evaluate('el=>el.scrollLeft=100')
+    require(sc.evaluate('el=>el.scrollLeft'),100)
+    w.act('wrap')
+    require(sc.evaluate('el=>el.scrollWidth===el.clientWidth'),True)
+    require(w.row(3,'full').evaluate('row=>row.clientHeight>row.previousElementSibling.clientHeight'),True)
+    w.p.mouse.move(*point(1));w.p.mouse.down();w.p.mouse.move(*point(4),steps=6);w.p.mouse.up()
+    copy(range(1,5))
+    w.row(2,'full').click(modifiers=['Shift']);copy([1,2])
+    w.row(5,'full').click(modifiers=['Control']);copy([1,2,5])
+    w.row(2,'full').click(modifiers=['Control']);copy([1,5])
+    w.row(1,'full').click()
+    w.p.keyboard.press('Shift+ArrowDown');copy([1,2])
+    w.act('compact')
+    sc.evaluate('el=>el.scrollTop=el.scrollHeight')
+    w.row(359,'full').locator('td.nm').click(modifiers=['Shift'])
+    copy(range(1,360))
+    w.condition('odd')
+    w.p.wait_for_function("()=>document.querySelector('[data-pane=filtered]')?.dataset.idx==='1'")
+    w.row(1).click();w.row(5).click(modifiers=['Shift']);copy([1,3,5])
+    w.act('wrap');copy([1,3,5])
+    return {'drag':[1,4],'shiftShrink':[1,2],'ctrlToggle':[1,5],'crossPageLines':359,'filtered':[1,3,5]}
+
+
 def clipboard_multi(w):
     w.load();w.menu('视图','columns');w.p.locator('#colMode').select_option('raw');w.act('submit')
     w.row(0,'full').click();w.row(3,'full').click(modifiers=['Control'])
@@ -527,6 +671,243 @@ def shortcuts(w):
     w.p.keyboard.press('Control+g');w.p.locator('#goNum').fill('1');w.act('submit')
     w.p.locator('tr[data-pane=full][data-idx="1"][aria-selected=true]').wait_for()
     return ['Ctrl+B','Ctrl+F','Ctrl+G']
+
+
+def scroll_review(w):
+    # Equal-length messages have the same wrapped height. Scrolling to 60%
+    # should expose line 120, even after a different virtual page is loaded.
+    w.p.set_viewport_size({'width':800,'height':560})
+    lines=[f'01-02 10:00:00.000  101  11 I Net   : {i:03} ' + 'x'*600 for i in range(200)]
+    (w.data/'wrapped.log').write_text('\n'.join(lines),encoding='utf-8')
+    w.load('wrapped.log',len(lines))
+    if w.p.locator('[data-do=wrap]').get_attribute('aria-pressed')!='true':w.act('wrap')
+    sc=w.p.locator('[data-scroll=full]')
+    require(sc.evaluate('el=>el.scrollWidth===el.clientWidth'),True)
+    sc.evaluate('el=>el.scrollTop=el.scrollHeight*0.6')
+    w.p.wait_for_function("""()=>{
+        const el=document.querySelector('[data-scroll=full]'),r=el.querySelector('[data-pos="120"]');
+        return r && r.getBoundingClientRect().bottom>el.querySelector('th').getBoundingClientRect().bottom
+                 && r.getBoundingClientRect().top<el.getBoundingClientRect().bottom;
+    }""")
+    bar=w.p.locator('.splitHandle').bounding_box()
+    w.p.mouse.move(bar['x']+2,bar['y']+8);w.p.mouse.down()
+    w.p.mouse.move(655,bar['y']+8,steps=4);w.p.mouse.up()
+    width=w.row(120,'full').locator('td').last.evaluate("""td=>{
+        if(td.scrollWidth>td.clientWidth)throw Error('wrapped text was clipped');
+        return td.clientWidth;
+    }""")
+    if width<60:raise AssertionError(f'narrow wrapped message column: {width}px')
+    return {'narrowMessageWidth':width,'visibleAt60Percent':120}
+
+
+def ux_review(w):
+    w.load()
+    key = w.p.keyboard.press
+    key('Control+g')
+    w.p.locator('#goNum').fill('3')
+    key('Enter')
+    w.p.wait_for_function("()=>document.activeElement.matches('[data-scroll=full]')")
+    key('ArrowDown')
+    w.p.locator('tr[data-pane=full][data-idx="4"][aria-selected=true]').wait_for()
+    key('Control+f')
+    w.p.locator('#findQ').fill('unsent')
+    key('Control+f')
+    require(w.p.locator('#findQ').input_value(),'unsent')
+    w.p.locator('#findQ').fill('timeout')
+    for shortcut,idx in [('Enter',0),('Enter',1),('Shift+Enter',0)]:
+        key(shortcut)
+        w.p.locator(f'tr[data-pane=full][data-idx="{idx}"][aria-selected=true]').wait_for()
+    key('Escape')
+    w.p.set_viewport_size({'width':420,'height':500})
+    w.p.wait_for_function("()=>document.querySelector('.splitHandle')?.getAttribute('aria-orientation')==='horizontal'")
+    w.act('addFilter');w.act('addFilter')
+    key('Control+f')
+    w.p.locator('#findQ').fill('nosuchline')
+    key('Enter')
+    w.p.locator('#dlgError').wait_for()
+    visible=w.p.locator('.scroll').evaluate_all("""els=>els.map(el=>
+        el.clientHeight-el.querySelector('thead').getBoundingClientRect().height)""")
+    if len(visible)!=2 or min(visible)<32:raise AssertionError(f'No full rows at 420x500: {visible}')
+    key('Escape')
+    w.menu('视图','rotate')
+    require(w.p.locator('#panels').evaluate('e=>getComputedStyle(e).flexDirection'),'row')
+    require(w.p.locator('.splitHandle').get_attribute('aria-orientation'),'vertical')
+    return {'jumpThenArrow':4,'findDraft':True,'narrowVisiblePixels':visible,'rotated':'row'}
+
+
+def capture_review(w):
+    path=w.data/'follow-tab.log'
+    def append(first,end):
+        with path.open('a',encoding='utf-8') as out:
+            for i in range(first,end):
+                print('exclude' if i==109 else f'include {i}',file=out)
+    def at_tail(last):
+        w.p.wait_for_function("""last=>{
+            const panes=[...document.querySelectorAll('[data-scroll]')];
+            return panes.length===2 && panes.every(el=>{
+                const row=el.querySelector('tr[data-idx="'+last+'"]');
+                return row && Math.abs(el.scrollHeight-el.scrollTop-el.clientHeight)<=1 &&
+                  row.getBoundingClientRect().bottom<=el.getBoundingClientRect().top+el.clientHeight+1;
+            });
+        }""",arg=last,timeout=8000)
+    append(0,110)
+    w.menu('采集','followfile')
+    w.p.locator('#livePath').fill(str(path))
+    w.p.locator('[data-capture=start]').click()
+    at_tail(109)
+    w.row(109,'full').click()
+    w.act('bookmark')
+    w.row(109,'full').locator('.bookmarked').wait_for()
+    w.act('follow')
+    w.condition('include')
+    w.p.wait_for_function("()=>document.querySelector('[aria-label=筛选结果] small').textContent.includes('109 条匹配')")
+    at_tail(109)
+    w.load()
+    append(110,220)
+    # Wait for the hidden tab to consume a capture update before switching back.
+    for _ in range(4):
+        with w.p.expect_response(lambda r:r.url.endswith('/api') and r.request.post_data_json.get('op')=='captureStatus') as resp:
+            pass
+        if resp.value.json()['total']==220:break
+    else:raise AssertionError('background capture stalled')
+    w.act('tab:0')
+    at_tail(219)
+    append(220,330)
+    at_tail(329)
+    w.act('wrap')
+    append(330,440)
+    at_tail(439)
+    w.menu('采集','stop')
+    restart=w.p.locator('[data-capture=restart]')
+    restart.wait_for()
+    require(restart.text_content(),'从头重新读取')
+    w.p.locator('[data-capture=dismiss]').click()
+    return {'backgroundTail':219,'withBookmarkTail':329,'wrappedTail':439}
+
+
+def selection_review(w):
+    def no_filtered_selection():
+        require(w.p.locator('[data-pane=filtered][aria-selected=true]').count(),0)
+        require(w.p.locator('button[data-do=locate]').is_disabled(),True)
+    def copy_original(i):
+        line=(w.data/'six.log').read_text().splitlines()[i]
+        w.p.keyboard.press('Control+c')
+        w.p.wait_for_function('async text=>(await navigator.clipboard.readText())===text',arg=line)
+
+    w.load();w.condition('panic');w.ids([3])
+    w.row(3).click();w.row(1,'full').click()
+    w.p.keyboard.press('Control+b');w.ids([1,3])
+    no_filtered_selection()
+    require(w.p.evaluate('document.activeElement.dataset.scroll'),'full')
+    w.p.keyboard.press('ArrowDown');copy_original(2)
+    w.row(1).click();w.p.keyboard.press('Control+b');w.ids([3])
+    no_filtered_selection()
+    require(w.p.evaluate('document.activeElement.dataset.scroll'),'filtered')
+    w.p.keyboard.press('ArrowDown');copy_original(3)
+    w.row(5,'full').click();w.load('tags.log',4)
+    w.act('tab:0');w.ids([3]);copy_original(5)
+    w.row(3).click();w.menu('工具','format');w.p.locator('#parseType').select_option('plain')
+    w.act('submit');w.p.locator('#dlg').wait_for(state='hidden');w.ids([3]);no_filtered_selection()
+    w.row(3).click()
+    with w.p.expect_file_chooser() as picker:w.menu('文件','importRecent')
+    picker.value.set_files(ROOT/'crates/logbat-session/tests/fixtures/lognote_1_2_recents.xml')
+    w.p.locator('#confirmLink').check();w.act('submit')
+    w.p.locator('#dlgTitle:has-text("导入结果")').wait_for();w.act('close')
+    no_filtered_selection()
+    return {'arrowAfterBookmark':[2,3],'copyAfterTabSwitch':5,'clearedOnRemap':True}
+
+
+def capture_adb_review(w):
+    open_usb(w)
+    w.row(0).click()
+    w.act('captureStatus')
+    w.p.locator('[data-capture=showProcesses]').click()
+    w.p.locator('#liveProcesses summary').click()
+    with w.p.expect_response(lambda r:r.url.endswith('/api') and r.request.post_data_json.get('op')=='captureStatus'):
+        pass
+    w.p.wait_for_timeout(100)
+    require(w.p.locator('#liveProcesses').evaluate('el=>el.open'),True)
+    w.p.get_by_text('切换格式会重新解析已有日志。').wait_for()
+    w.p.locator('[data-capture="logcat:time"]').click()
+    w.p.wait_for_function("()=>document.querySelector('#footLeft').textContent.includes('logcat -v time')")
+    w.row(1,'full').wait_for()
+    require(w.row(1,'full').locator('td').last.text_content(),'SECOND')
+    require(w.p.locator('tr[data-pane=filtered][aria-selected=true]').count(),0)
+    w.p.locator('[data-capture="logcat:threadtime"]').click()
+    w.p.wait_for_function("()=>document.querySelector('#footLeft').textContent.includes('Android threadtime')")
+    w.row(2,'full').wait_for()
+    require(w.row(2,'full').locator('td').last.text_content(),'FIRST')
+    w.p.locator('[data-capture=stop]').click()
+    w.p.locator('[data-capture=restart]').wait_for()
+    w.p.locator('[data-capture=dismiss]').click()
+    return {'processListRetained':True,'formats':['threadtime','time','threadtime']}
+
+
+def reload_review(w):
+    w.load();w.condition('timeout');w.ids([0,1])
+    w.row(3,'full').click();w.menu('编辑','bookmark');w.ids([0,1,3])
+    with w.p.expect_file_chooser() as choose:w.menu('文件','open')
+    choose.value.set_files(w.data/'six.log')
+    w.p.locator('[data-do="tab:1"]').wait_for();w.ids([0,1,3])
+    w.row(3,'full').click();w.menu('编辑','bookmark');w.ids([0,1])
+    w.condition('idle');w.ids([2])
+    w.act('tab:0');w.ids([0,1,3])
+    prior=w.row(0,'full').element_handle()
+    with w.p.expect_file_chooser() as change:w.menu('文件','reload')
+    change.value.set_files(w.data/'six.log')
+    prior.wait_for_element_state('hidden')
+    w.ids([0,1,3])
+    require(w.p.locator('[data-filter="0:pattern"]').input_value(),'timeout')
+    require(w.row(3,'full').get_attribute('aria-selected'),'true')
+    w.menu('筛选','onlyBooks');w.ids([3])
+    w.act('tab:1');w.ids([2])
+    return {'reloaded':[0,1,3],'bookmark':3,'secondTab':[2]}
+
+
+def large_bookmarks(w):
+    n=180_000
+    path=w.data/'large-bookmarks.log'
+    path.write_bytes(b'text\n'*n)
+    w.load(path.name,n)
+    def check_count(expected):
+        w.p.wait_for_function("""n=>Number(document.querySelector('[aria-label=筛选结果] .count')
+            .textContent.replaceAll(',',''))===n""",arg=expected,timeout=20000)
+    w.act('onlyBooks');check_count(0)
+    w.row(0,'full').click()
+    w.p.locator('[data-scroll=full]').evaluate('el=>el.scrollTop=el.scrollHeight')
+    w.row(n-1,'full').click(modifiers=['Shift'])
+    # Reject just the second batch before it reaches the host. Keep all other
+    # operations real so a reload checks both the bridge and the saved profile.
+    w.p.evaluate("""()=>{
+        const send=window.logbatRequest;
+        window.batches=[];window.profiles=[];
+        window.logbatRequest=async(...args)=>{
+            if(args[0]!=='/api')return send(...args);
+            const body=args[1].body,req=JSON.parse(body);
+            if(req.op==='bookmark'){
+                batches.push({size:req.ids?.length||1,bytes:new TextEncoder().encode(body).length});
+                if(batches.length===2)
+                    return new Response(JSON.stringify({ok:false,error:'second batch failed'}),{status:422});
+            }
+            const response=await send(...args);
+            if(req.op==='prefsSet'&&req.key.startsWith('file.')&&response.ok)
+                profiles.push(new TextEncoder().encode(body).length);
+            return response;
+        };
+    }""")
+    w.p.keyboard.press('Control+b')
+    w.p.wait_for_function("()=>document.querySelector('#toast').innerText.includes('second batch failed')",timeout=20000)
+    check_count(32768)
+    w.p.keyboard.press('Control+b');check_count(n)
+    w.p.wait_for_function('()=>profiles.length===2',timeout=20000)
+    batches,profiles=w.p.evaluate('[batches,profiles]')
+    require([b['size'] for b in batches[2:]],[32768]*5+[16160])
+    largest=max(profiles+[b['bytes'] for b in batches])
+    if largest>1024*1024:raise AssertionError('oversized request')
+    w.p.reload(wait_until='networkidle');w.load(path.name,n)
+    w.act('onlyBooks');check_count(n);w.row(0).wait_for()
+    return {'partial':32768,'retriedBatches':len(batches)-2,'restored':n,
+            'maxRequestBytes':largest,'savedBytes':profiles[-1]}
 
 
 def small_window(w):
@@ -549,7 +930,8 @@ def host(args,temp,case):
         yield url
     finally:
         if server.poll() is None:
-            os.killpg(server.pid,signal.SIGINT)
+            # Let the host finish open captures before shutting down its Rust child.
+            server.send_signal(signal.SIGINT)
             try:server.wait(timeout=10)
             except subprocess.TimeoutExpired:os.killpg(server.pid,signal.SIGKILL);server.wait()
 
@@ -563,13 +945,13 @@ def main():
         adb_fixture(temp)
         with (HERE/'runs.csv').open(encoding='utf-8-sig',newline='') as f:
             results={r['编号']:{'status':'not_run','definition':r['定义文件']} for r in csv.DictReader(f)}
-        cases=[('E2E-01',daily,'pass'),('E2E-02',usb,'pass'),('UI-01',navigation,'pass'),('UI-02',detached,'partial'),('FLT-08',color_find,'partial'),('FLT-10',error_filter,'pass'),
+        cases=[('E2E-01',daily,'pass'),('E2E-02',usb,'pass'),('UI-01',navigation,'pass'),('UI-02',detached,'partial'),('FLT-07',preview_regex,'partial'),('FLT-08',color_find,'partial'),('FLT-10',error_filter,'pass'),
             ('FILE-02',empty_then_open,'pass'),('FMT-01',format_roundtrip,'partial'),('NAV-03',find_filtered,'pass'),
-            ('NAV-05',invalid_jump,'partial'),('OUT-01',fmt_export,'pass'),('UI-03',long_detail,'pass'),('UI-08',rtl,'partial'),
+            ('NAV-04',ux_review,'partial'),('NAV-05',invalid_jump,'partial'),('OUT-01',fmt_export,'pass'),('UI-03',long_detail,'pass'),('UI-08',rtl,'partial'),
             ('FLT-02',legacy_inline,'pass'),('FLT-09',presets,'partial'),('FMT-06',custom,'partial'),
-            ('CFG-02',import_xml,'partial'),('OUT-02',clipboard_multi,'partial'),('UI-04',clipboard_multi,'partial'),
-            ('FILE-03',multiple_open,'partial'),('UI-05',selection_tool,'partial'),('FILE-04',reload_file,'pass'),('FILE-06',native_filename,'partial'),('NAV-02',bulk_bookmarks,'pass'),('UI-11',help_screen,'partial'),
-            ('UI-10',process_modes,'partial'),('UI-07',file_and_usb_controls,'partial'),('FLT-11',filter_enable,'partial'),('UI-06',shortcuts,'partial'),('UI-09',small_window,'partial'),('PERF-04',long_detail,'partial')]
+            ('CFG-02',import_xml,'partial'),('OUT-02',clipboard_multi,'partial'),('UI-04',row_interactions,'partial'),
+            ('FILE-03',multiple_open,'partial'),('UI-05',selection_tool,'partial'),('FILE-04',reload_file,'pass'),('FILE-06',native_filename,'partial'),('NAV-01',selection_review,'partial'),('NAV-02',bulk_bookmarks,'pass'),('UI-11',help_screen,'partial'),
+            ('UI-10',process_modes,'partial'),('UI-07',file_and_usb_controls,'partial'),('FLT-11',filter_enable,'partial'),('UI-06',shortcuts,'partial'),('ADB-08',capture_adb_review,'partial'),('LIVE-06',capture_review,'partial'),('UI-12',scroll_review,'partial'),('UI-09',small_window,'partial'),('PERF-04',long_detail,'partial')]
         if args.large:cases += [('PERF-01',memory_rows,'partial'),('PERF-02',scrolling,'partial'),('E2E-03',live_history,'partial'),('PERF-05',rapidly_filter,'partial')]
         with sync_playwright() as pw:
             browser=pw.chromium.launch(executable_path=args.chromium,args=['--no-sandbox','--disable-dev-shm-usage'])

@@ -4,7 +4,6 @@ import base64
 import hmac
 import hashlib
 import json
-import mimetypes
 import os
 import re
 import stat
@@ -17,7 +16,7 @@ import threading
 import webbrowser
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 
 import capture
@@ -26,6 +25,23 @@ from user_profile import UserProfile, default_directory
 
 CLIENT = Path(__file__).resolve().parent
 API_LIMIT = 1024 * 1024
+# System MIME associations (notably the Windows registry) can label JS as
+# plain text, which browsers correctly refuse to execute under nosniff.
+ASSET_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
+
+
+def export_filename(data):
+    # This is just the suggested download name, never a local filesystem path.
+    name = data.get("name")
+    if not isinstance(name, str) or not name:
+        return "logbat-export.log"
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
+    stem = re.sub(r'[<>:"|?*\x00-\x1f\x7f]', "_", Path(name).stem).strip(" .")
+    stem = stem.encode("utf-8", "replace")[:220].decode("utf-8", "ignore") or "logbat"
+    suffix = "source" if data.get("format") == "source" else data.get("scope")
+    if suffix not in ("source", "full", "filtered", "bookmarks"):
+        suffix = "export"
+    return f"{stem}-{suffix}.log"
 
 
 class RequestError(Exception):
@@ -156,6 +172,15 @@ class Workspace:
         if op == "nativeRecent":
             return {"ok": True, "files": self.profile.recent_files()}
         if op == "nativeReopen":
+            # An open tab can outlive the 30 most recent entries. Resolve its
+            # workspace handle, never a path supplied by the client.
+            if "fileId" in data:
+                token = data["fileId"]
+                with self.lock:
+                    if not isinstance(token, str) or token not in self.native_versions:
+                        raise RequestError(404, "没有此本机文件")
+                    path = self.uploads[token]
+                return {"ok": True, "file": self.register_native(path)}
             match = next((f for f in self.profile.recent_files() if f["nativeId"] == data.get("nativeId")), None)
             if match is None:
                 raise RequestError(404, "没有此最近文件")
@@ -332,7 +357,8 @@ class Workspace:
                         "sourceKey": data.get("sourceKey"),
                     })
                     if result.get("ok"):
-                        self.register_download(token, session, path, temporary=True)
+                        result["filename"] = export_filename(data)
+                        self.register_download(token, session, path, result["filename"], temporary=True)
                         result["download"] = "/download/" + token
                         return result
                 except BaseException:
@@ -373,11 +399,11 @@ class Workspace:
                     path.unlink(missing_ok=True)
             return result
 
-    def register_download(self, token, session, path, temporary):
+    def register_download(self, token, session, path, filename, temporary):
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode):
             raise RequestError(409, "下载文件已改变")
-        self.downloads[token] = (session, path, temporary, info)
+        self.downloads[token] = (session, path, temporary, info, filename)
 
     def retire_download(self, token):
         item = self.downloads.pop(token, None)
@@ -410,17 +436,17 @@ class Workspace:
         return stream
 
     @contextmanager
-    def download(self, token):
+    def download(self, token, *, with_name=False):
         if token.startswith("v."):
             with self.lock:
                 stream = self.open_volume(token)
             with stream:
-                yield stream
+                yield (stream, Path(stream.name).name) if with_name else stream
             return
         with self.lock:
             if token not in self.downloads:
                 raise RequestError(404, "下载文件不存在")
-            _, path, temporary, expected = self.downloads[token]
+            _, path, temporary, expected, filename = self.downloads[token]
             stream = path.open("rb")
             current = os.fstat(stream.fileno())
             if not os.path.samestat(current, expected) or current.st_size != expected.st_size:
@@ -428,7 +454,7 @@ class Workspace:
                 raise RequestError(409, "下载文件已改变")
             self.readers[token] = self.readers.get(token, 0) + 1
         try:
-            yield stream
+            yield (stream, filename) if with_name else stream
             with self.lock:
                 if temporary:
                     self.retire_download(token)
@@ -486,7 +512,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Referrer-Policy", "no-referrer")
         if filename:
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            fallback = re.sub(r"[^A-Za-z0-9._ -]", "_", filename)
+            encoded = quote(filename, safe="")
+            self.send_header("Content-Disposition",
+                             f'''attachment; filename="{fallback}"; filename*=UTF-8''{encoded}''')
         self.end_headers()
 
     def respond(self, status, value):
@@ -528,24 +557,21 @@ class Handler(BaseHTTPRequestHandler):
                 return
             path = urlsplit(self.path).path
             if path.startswith("/download/"):
-                opened = self.server.workspace.download(path.removeprefix("/download/"))
+                opened = self.server.workspace.download(path.removeprefix("/download/"), with_name=True)
                 mime, attachment = "application/octet-stream", True
             else:
                 name = "index.html" if path == "/" else path.removeprefix("/")
-                if "/" in name or "\\" in name or Path(name).suffix not in (".html", ".js", ".css"):
+                if "/" in name or "\\" in name or Path(name).suffix not in ASSET_TYPES:
                     raise RequestError(404, "未知文件")
                 try:
                     opened = (CLIENT / name).open("rb")
                 except FileNotFoundError:
                     raise RequestError(404, "未知文件") from None
-                mime = (mimetypes.guess_type(name)[0] or "text/plain") + "; charset=utf-8"
+                mime = ASSET_TYPES[Path(name).suffix] + "; charset=utf-8"
                 attachment = False
-            with opened as stream:
+            with opened as resource:
+                stream, filename = resource if attachment else (resource, None)
                 remaining = os.fstat(stream.fileno()).st_size
-                filename = None
-                if attachment:
-                    name = Path(stream.name).name
-                    filename = name if re.fullmatch(r"part-[0-9]{20}\.log",name) else "logbat-export.log"
                 self.headers_for(200, mime, remaining, filename)
                 while remaining:
                     block = stream.read(min(1024 * 1024, remaining))

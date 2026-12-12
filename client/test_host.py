@@ -7,7 +7,9 @@ import time
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from serve import LocalHTTP, Workspace
@@ -43,6 +45,45 @@ class HostTest(unittest.TestCase):
 
     def api(self, op, **fields):
         return json.loads(self.request("/api", json.dumps(dict(fields, op=op)).encode()))
+
+    def test_asset_types_ignore_system_file_associations(self):
+        with patch("mimetypes.guess_type", return_value=("text/plain", None)):
+            for path, mime in [("/", "text/html"), ("/app.js", "text/javascript"),
+                               ("/paint.js", "text/javascript"), ("/style.css", "text/css")]:
+                with urlopen(self.server.origin + path, timeout=10) as response:
+                    self.assertEqual(response.headers.get_content_type(), mime)
+                    self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+                    response.read()
+
+    def test_export_suggests_scoped_utf8_filename(self):
+        token = json.loads(self.request("/upload", b"hello\n"))["file"]
+        session = self.api("open", paths=[token])["session"]
+        for scope, fmt, suffix in [("filtered", "raw", "filtered"), ("full", "source", "source")]:
+            result = self.api("export", session=session, scope=scope, format=fmt, name=r"C:\logs\支付 01.log")
+            filename = f"支付 01-{suffix}.log"
+            self.assertEqual(result["filename"], filename)
+            with urlopen(self.server.origin + result["download"], timeout=10) as response:
+                self.assertIn("filename*=UTF-8''" + quote(filename), response.headers["Content-Disposition"])
+                self.assertEqual(response.read(), b"hello\n")
+
+    def test_native_tab_can_reload_after_recent_eviction(self):
+        files = []
+        for i in range(31):
+            path = self.workspace.directory / f"文件 {i}.log"
+            path.write_bytes(b"old\n")
+            files.append(self.workspace.register_native(path))
+        self.api("open", paths=[f["id"] for f in files])
+        recent = self.api("nativeRecent")["files"]
+        self.assertEqual(len(recent), 30)
+        self.assertNotIn(files[0]["nativeId"], {f["nativeId"] for f in recent})
+        Path(files[0]["path"]).write_bytes(b"new\n")
+        reopened = self.api("nativeReopen", fileId=files[0]["id"])["file"]
+        self.assertEqual(reopened["path"], files[0]["path"])
+        self.assertNotEqual(reopened["sha256"], files[0]["sha256"])
+        uploaded = json.loads(self.request("/upload", b"browser\n"))["file"]
+        with self.assertRaises(HTTPError) as exc:
+            self.api("nativeReopen", fileId=uploaded)
+        self.assertEqual(exc.exception.code, 404)
 
     def test_origin_and_launcher_capability(self):
         for headers in [{"Origin": self.server.origin},

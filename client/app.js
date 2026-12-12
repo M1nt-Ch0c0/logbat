@@ -57,13 +57,43 @@ function restoreSearch(value) {
 }
 function rememberView(d) {
   if (!d.key) return Promise.resolve();
-  return persist(d.key, {
+  const view = {
     rules: d.applied,
     level: d.appliedLevel,
     format: d.format,
     config: d.formatConfig || {},
     marks: [...d.bookmarks],
-  });
+  };
+  // Large contiguous bookmarks may exceed the host's 1 MiB preferences
+  // request limit. Only compact the private preference, never exported views.
+  if (view.marks.length > 32_768) {
+    const oversized = () =>
+      new TextEncoder().encode(JSON.stringify({ op: 'prefsSet', key: d.key, value: view })).length > 1_048_576;
+    if (oversized()) {
+      view.markRanges = [];
+      for (const id of view.marks.sort((a, b) => a - b)) {
+        const last = view.markRanges.at(-1);
+        if (last && id === last[1] + 1) last[1] = id;
+        else view.markRanges.push([id, id]);
+      }
+      delete view.marks;
+      if (oversized()) {
+        notify('书签过多，本次更改仅保留到关闭文件。');
+        return Promise.resolve();
+      }
+    }
+  }
+  return persist(d.key, view);
+}
+// Even 32,768 maximal safe integer IDs fit well below the 1 MiB request limit.
+async function writeBookmarks(session, ids, on, committed) {
+  const batchSize = 32_768;
+  for (let i = 0; i < ids.length; i += batchSize) {
+    const batch = ids.slice(i, i + batchSize);
+    const target = batch.length === 1 ? { id: batch[0] } : { ids: batch };
+    await api('bookmark', { session, ...target, on });
+    committed?.(batch);
+  }
 }
 async function reviveView(d) {
   d.key = await viewKey(d.files);
@@ -72,7 +102,14 @@ async function reviveView(d) {
   const config = formatOptions(v.config);
   await api('format', { ...config, session: d.session, format: v.format });
   const r = await api('filter', { session: d.session, rules: v.rules, level: v.level });
-  for (const id of v.marks || []) await api('bookmark', { session: d.session, id, on: true });
+  const marks = v.marks || [];
+  for (const [first, last] of v.markRanges || []) {
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) ||
+        first < 0 || last >= d.total || first > last || first <= marks.at(-1))
+      throw Error('书签范围无效');
+    for (let id = first; id <= last; id++) marks.push(id);
+  }
+  await writeBookmarks(d.session, marks, true);
   Object.assign(d, {
     draft: structuredClone(v.rules),
     applied: structuredClone(v.rules),
@@ -81,7 +118,7 @@ async function reviveView(d) {
     matched: r.matched,
     format: v.format,
     formatConfig: config,
-    bookmarks: new Set(v.marks || []),
+    bookmarks: new Set(marks),
   });
 }
 const fieldOptions = [
@@ -117,22 +154,24 @@ const colorValues = {
 };
 const menus = {
   文件: [
-    ['保存工作区视图…', 'saveView', 'Archive'],
-    ['恢复工作区视图…', 'restoreView', 'ArchiveRestore'],
-    ['导入 LogNote 最近文件…', 'importRecent', 'History'],
     ['打开日志…', 'open', 'FolderOpen', 'O'],
     ['追加日志…', 'append', 'FilePlus2'],
-    ['最近来源…', 'recent', 'History'],
+    ['最近打开…', 'recent', 'History'],
     ['重新加载…', 'reload', 'FileClock'],
-    ['关闭当前文件', 'closeFile', 'X', 'W'],
     ['导出日志…', 'export', 'Download', 'Shift+S'],
+    ['保存工作区…', 'saveView', 'Archive'],
+    ['恢复工作区…', 'restoreView', 'ArchiveRestore'],
+    ['导入 LogNote 最近文件…', 'importRecent', 'History'],
+    ['关闭当前文件', 'closeFile', 'X', 'W'],
   ],
   编辑: [
     ['查找…', 'find', 'Search', 'F'],
     ['下一处', 'next', 'ArrowDown', 'F4'],
     ['上一处', 'prev', 'ArrowUp', 'F3'],
     ['跳转到原行…', 'jump', 'CornerDownRight', 'G'],
-    ['复制选中行', 'copy', 'Copy'],
+    ['首行', 'firstRow', 'ArrowUp', 'PageUp'],
+    ['末行', 'lastRow', 'ArrowDown', 'PageDown'],
+    ['复制选中行', 'copy', 'Copy', 'C'],
     ['切换书签', 'bookmark', 'Bookmark', 'B'],
     ['查看原文…', 'detail', 'FileText', 'Enter'],
   ],
@@ -159,17 +198,17 @@ const menus = {
     ['查看着色规则…', 'colors', 'Palette'],
     ['新建着色规则…', 'newColor', 'Paintbrush'],
   ],
-  正则: [['测试表达式…', 'regex', 'Regex']],
   采集: [
     ['配置设备采集…', 'capture', 'Smartphone'],
-    ['命令输入…', 'command', 'Terminal'],
+    ['命令采集…', 'command', 'Terminal'],
     ['跟随文件…', 'followfile', 'FileClock'],
     ['查看采集状态…', 'captureStatus', 'Activity'],
     ['停止并查看分卷…', 'stop', 'Square'],
   ],
   工具: [
+    ['正则测试…', 'regex', 'Regex'],
     ['选中行上下文…', 'selectionTool', 'ListFilter'],
-    ['触发器…', 'triggers', 'Zap'],
+    ['触发器…', 'triggers', 'Zap', 'T'],
     ['常用命令…', 'commands', 'Terminal'],
     ['日志解析格式…', 'format', 'Columns3'],
   ],
@@ -184,9 +223,13 @@ let detached = null,
   contextSerial = 0;
 let presets = [],
   colors = [];
-let prefs = { ...{ dark: false, size: '12', compact: false, time: true, pid: false, tag: true, raw: false } };
+let prefs = {
+  ...{ dark: false, size: '12', compact: false, wrap: false, time: true, pid: false, tag: true, raw: false },
+};
+const narrowWindow = matchMedia('(max-width: 640px)');
+const sideBySide = { wide: true, narrow: false };
+const windowSize = () => narrowWindow.matches ? 'narrow' : 'wide';
 let mode = 'both',
-  horizontal = true,
   swapped = false,
   splitPercent = 50,
   liveApply = true;
@@ -215,9 +258,13 @@ async function jsonResponse(response) {
   try {
     data = await response.json();
   } catch {
-    throw Error(`服务返回异常（HTTP ${response.status}）`);
+    throw Error('无法读取日志，请重试');
   }
-  if (!response.ok || data.ok === false) throw Error(data.error || `请求失败（HTTP ${response.status}）`);
+  if (!response.ok || data.ok === false) {
+    if (/regex/i.test(data.error)) throw Error('正则表达式有误');
+    if (data.error === 'too many filter conditions') throw Error('筛选条件不能超过 256 条');
+    throw Error(data.error || '操作失败，请重试');
+  }
   return data;
 }
 async function api(op, payload = {}) {
@@ -244,7 +291,7 @@ async function upload(file) {
     body: file,
   });
   const data = await jsonResponse(response);
-  if (!data.file) throw Error('上传结果缺少文件标识');
+  if (!data.file) throw Error('无法读取所选文件');
   return { id: data.file, name: file.name, size: data.size, sha256: data.sha256 };
 }
 function newDocument(files, backend) {
@@ -259,9 +306,7 @@ function newDocument(files, backend) {
     total: backend.total,
     matched: backend.matched,
     counts: {},
-    selections: { full: new Map(), filtered: new Map() },
-    copiedSpan: '',
-    textRanges: {},
+    selections: { full: new RowSelection(), filtered: new RowSelection() },
     follow: !files.every((f) => f.id),
     unseen: 0,
     format: 'threadtime',
@@ -295,16 +340,21 @@ async function openSource(files) {
   }
   documents.push(doc);
   for (const file of files) {
-    recent = [file, ...recent.filter((f) => f.id !== file.id)].slice(0, 20);
+    recent = [
+      file,
+      ...recent.filter((f) =>
+        file.nativeId ? f.nativeId !== file.nativeId : f.name !== file.name || f.sha256 !== file.sha256,
+      ),
+    ].slice(0, 20);
   }
   activate(doc);
   return doc;
 }
 function activate(doc) {
-  for (const p of panelViews) p.destroy();
-  panelViews = [];
+  if (current) current.lastPane = lastPane;
   current = doc;
-  lastPane = 'filtered';
+  lastPane = mode === 'both' ? (doc?.lastPane ?? 'filtered') : mode;
+  if (finding()) closeDialog();
   render();
 }
 async function askForFiles(append = false) {
@@ -320,10 +370,15 @@ async function askForFiles(append = false) {
 }
 async function readFiles(files, target) {
   if (!files.length) return;
-  notify('正在读取日志…');
-  const uploaded = [];
-  for (const file of files) uploaded.push(await upload(file));
-  await importUploaded(uploaded, target);
+  const timer = setTimeout(() => notify('正在读取日志…'), 220);
+  try {
+    const uploaded = [];
+    for (const file of files) uploaded.push(await upload(file));
+    await importUploaded(uploaded, target);
+  } finally {
+    clearTimeout(timer);
+    if ($('toast').textContent === '正在读取日志…') $('toast').hidden = true;
+  }
 }
 async function importUploaded(uploaded, target) {
   if (target && !target.files.every((f) => f.id)) throw Error('请先将采集来源保存为日志，再追加文件。');
@@ -342,7 +397,7 @@ async function importUploaded(uploaded, target) {
         rules: target.applied,
         level: target.appliedLevel,
       });
-      for (const id of target.bookmarks) await api('bookmark', { session: result.session, id, on: true });
+      await writeBookmarks(result.session, [...target.bookmarks], true);
       const old = target.session;
       Object.assign(target, {
         session: result.session,
@@ -371,49 +426,66 @@ async function closeSource(doc) {
     const index = documents.indexOf(doc);
     documents.splice(index, 1);
     if (current === doc) activate(documents[Math.min(index, documents.length - 1)] || null);
-    else renderTabs();
+    else {
+      renderTabs();
+      renderStatus();
+    }
   });
+}
+// A filtered range is indexed by its visible position, not by the source ID.
+// Invalidate both the range and its active row when that mapping changes.
+function resetFilteredSelection(doc, resetScroll = true) {
+  doc.selection.filtered = null;
+  doc.selections.filtered.clear();
+  if (doc.find?.scope === 'filtered') doc.find = { ...doc.find, after: null };
+  if (resetScroll) doc.scroll.filtered = 0;
 }
 function filteredScope(doc) {
   return doc.onlyBooks ? 'bookmarks' : doc.bookmarks.size ? 'withBookmarks' : 'filtered';
+}
+function publishFilter(doc) {
+  if (!doc.filterPendingDisplay) return;
+  doc.filterPendingDisplay = false;
+  resetFilteredSelection(doc);
+  if (doc === current) {
+    if (mode === 'full') setMode('both');
+    else {
+      refreshResults(doc);
+      panelViews.find((p) => p.kind === 'full')?.decorate();
+    }
+    renderStatus();
+  }
+  return rememberView(doc);
 }
 function applyRules(doc) {
   if (!doc) return Promise.resolve();
   clearTimeout(doc.timer);
   const version = ++doc.filterVersion;
-  const rules = structuredClone(doc.draft),
+  const rules = structuredClone(doc.draft.filter((r) => r.pattern)),
     level = doc.level;
   return queueChange(doc, async () => {
     if (version !== doc.filterVersion) return;
     try {
       const data = await api('filter', { session: doc.session, rules, level });
+      // The backend has already committed this filter. Coalesce intermediate
+      // paints, but never lose the last success if the next edit is invalid.
       doc.applied = rules;
       doc.appliedLevel = level;
       doc.total = data.total;
       doc.matched = data.matched;
+      doc.filterPendingDisplay = true;
       if (version === doc.filterVersion) {
         doc.error = '';
         doc.dirty = false;
-        doc.scroll.filtered = 0;
-        doc.selection.filtered = null;
-        doc.selections.filtered.clear();
       }
-      if (doc === current && version === doc.filterVersion) {
-        renderStatus();
-        renderPanes();
-        renderShelf();
-      }
-      await rememberView(doc);
     } catch (err) {
       if (version === doc.filterVersion) {
         doc.error = err.message;
         doc.dirty = true;
-      }
-      if (current === doc && version === doc.filterVersion) {
-        renderStatus();
-        renderPanes();
+        if (doc === current) renderStatus();
       }
     }
+    if (version === doc.filterVersion || !liveApply) await publishFilter(doc);
   });
 }
 function editRule(doc) {
@@ -428,85 +500,182 @@ function renderStatus() {
   const n = $('quickStatus');
   n.hidden = !current?.dirty && !current?.error;
   n.className = current?.error ? 'error' : '';
-  n.textContent = current?.error
-    ? `${current.error}　已保留上次有效结果。`
-    : liveApply
-      ? '正在更新筛选…'
-      : '条件已编辑，点「应用」查看结果。';
-  $('footLeft').textContent = current ? `${current.name}　·　${current.total.toLocaleString()} 行` : '';
+  n.textContent = current?.error ? current.error + '，保留上次结果' : liveApply ? '筛选中…' : '尚未应用';
+  document.querySelector('.controlDeck').classList.toggle('invalid', !!current?.error);
   const row = current?.selection[lastPane];
-  $('footRight').innerHTML =
-    (current && !current.files.every((f) => f.id)
-      ? button(current.follow ? '跟随最新' : `查看新增 ${current.unseen} 行`, 'follow', '', 'subtle')
-      : '') + (row ? `原行 ${row.id}` : '');
+  const count = current?.selections[lastPane].size;
+  const live = current && !current.files.every((f) => f.id);
+  const source = live ? window.logbatCapture?.statusLabel() : '本地文件';
+  $('footLeft').innerHTML = current
+    ? '<span class="statusDot"></span>' +
+      escapeHTML(source) +
+      button(formats.find(([id]) => id === current.format)?.[1] || '格式', 'format', 'Braces', 'subtle')
+    : '<span class="statusDot"></span>就绪';
+  $('footRight').innerHTML = current
+    ? (count > 1 ? '已选 ' + count.toLocaleString() + ' 行' : row ? '原行 ' + row.id.toLocaleString() : '') +
+      (live
+        ? button(
+            current.follow
+              ? '跟随最新'
+              : current.unseen
+                ? '查看新增 ' + current.unseen.toLocaleString() + ' 行'
+                : '回到末尾',
+            'follow',
+            'ArrowDown',
+            'subtle',
+          )
+        : '') +
+      '<button class="subtle" data-do="wrap" aria-pressed="' +
+      prefs.wrap +
+      '" title="关闭自动换行时，可横向滚动查看长行">' +
+      icon('Wrap') +
+      '自动换行</button>' +
+      button('显示列', 'columns', 'Table2', 'subtle')
+    : button('快捷键', 'help', 'Keyboard', 'subtle');
+  const locate = document.querySelector('.paneHead [data-do=locate]');
+  if (locate) locate.disabled = !current?.selection.filtered;
+  const bookmark = $('toolgroups').querySelector('[data-do=bookmark]');
+  if (bookmark) {
+    bookmark.disabled = !row;
+    bookmark.setAttribute('aria-pressed', String(!!row && current.bookmarks.has(row.id)));
+  }
 }
 function renderTop() {
   $('menus').innerHTML = Object.keys(menus)
     .map((n) => `<button data-menu="${n}" aria-haspopup="menu" aria-expanded="false">${n}</button>`)
     .join('');
-  const groups = [
-    ['open', 'append', 'export'],
-    ['find', 'jump', 'bookmark'],
-    ['filter', 'colors', 'regex'],
-    ['capture', 'captureStatus', 'stop'],
-    ['swapPanes', 'rotate', 'settings'],
-  ];
-  const all = Object.values(menus).flat();
-  $('toolgroups').innerHTML = groups
-    .map(
-      (g) =>
-        `<div class="tg">${g
-          .map((c) => {
-            const [label, , glyph] = all.find((i) => i[1] === c);
-            return iconButton(label, c, glyph, 'toolicon');
-          })
-          .join('')}</div>`,
-    )
-    .join('');
+  $('launch').innerHTML =
+    `<button class="primary" data-do="open">${icon('FolderOpen')}打开文件<kbd>${keyFor('O')}</kbd></button>` +
+    button('设备采集', 'capture', 'Smartphone');
+}
+function recentEntries(files) {
+  return recent
+    .map((f, i) => [f.name, f.nativeId ? 'nativeRecent:' + f.nativeId : 'reopen:' + i, f.path])
+    .concat(
+      files
+        .filter((f) => !recent.some((r) => r.nativeId === f.nativeId))
+        .map((f) => [f.name, 'nativeRecent:' + f.nativeId, f.path]),
+    );
+}
+function renderRecent() {
+  const box = $('recentFiles');
+  const show = (files) => {
+    const entries = recentEntries(files);
+    box.innerHTML = entries.length
+      ? '<div class="recentHeading">最近打开' +
+        (entries.length > 3 ? button('全部', 'recent', 'History', 'subtle') : '') +
+        '</div>' +
+        entries
+          .slice(0, 3)
+          .map(
+            ([name, cmd, path]) =>
+              `<button data-do="${escapeHTML(cmd)}" title="${escapeHTML(path || name)}">${icon('FileText')}<span>${escapeHTML(name)}</span>${icon('ArrowRight')}</button>`,
+          )
+          .join('')
+      : '';
+  };
+  show([]);
+  if (nativePicker)
+    api('nativeRecent')
+      .then(({ files }) => show(files || []))
+      .catch((err) => notify(err.message));
 }
 function renderRules() {
+  if (!current) return;
+  if (!current.draft.length) current.draft.push(blankRule());
+  const rules = current.draft;
   $('quickFilters').innerHTML =
-    `<strong class="deckName">${icon('ListFilter')}过滤条件</strong><div class="qActions"><label class="levelControl">最低级别 <select id="quickLevel">${options(levelOptions, current?.level || '')}</select></label><label class="togline"><input id="autoApply" type="checkbox" ${liveApply ? 'checked' : ''}>自动应用</label>${!liveApply ? button('应用', 'apply', '', 'primary') : ''}${iconButton('清空过滤条件', 'clearFilter', 'Eraser')}</div>`;
-  const rules = current?.draft || [];
-  $('extraConditions').hidden = false;
-  $('extraConditions').innerHTML =
-    (rules
-      .map(
-        (r, i) =>
-          `<div class="conditionRow" role="group" aria-label="条件 ${i + 1}"><label class="togline"><input type="checkbox" data-filter="${i}:on" ${r.on ? 'checked' : ''}>启用</label><select aria-label="字段" data-filter="${i}:field">${options(fieldOptions, r.field)}</select><select aria-label="匹配方式" data-filter="${i}:exclude">${options(
-            [
-              ['no', '包含'],
-              ['yes', '排除'],
-            ],
-            r.exclude ? 'yes' : 'no',
-          )}</select><input type="text" class="expr" data-filter="${i}:pattern" aria-label="匹配内容" spellcheck="false" placeholder="输入匹配内容" value="${escapeHTML(r.pattern)}"><button class="tbtn ${r.regex ? 'on' : ''}" data-do="regexFlag:${i}" aria-pressed="${r.regex}" title="正则表达式">.*</button><button class="tbtn ${r.caseOn ? 'on' : ''}" data-do="caseFlag:${i}" aria-pressed="${r.caseOn}" title="区分大小写">Aa</button>${iconButton('删除条件', 'removeRule:' + i, 'X')}</div>`,
-      )
-      .join('') || '<span class="noConditions">暂无字段条件</span>') +
-    `<button class="plain extraAdd" data-do="addFilter" style="grid-row:${Math.max(1, rules.length)}">${icon('Plus')}加条件</button>`;
-}
-function renderShelf() {
-  $('savedShelf').innerHTML =
-    `<strong class="shelfLabel">${icon('BookmarkCheck')}已存筛选</strong><div class="presetStrip">${presets.map((r, i) => button(r.name, 'preset:' + i, 'Bookmark', 'savedChip')).join('')}${button('保存当前', 'savePreset', 'Plus', 'saveCurrent')}</div>${button('管理', 'presets', 'Settings2', 'managePresets')}`;
-}
-function renderTabs() {
-  $('sourceTabs').innerHTML = documents
+    `<label class="levelControl">最低级别<select id="quickLevel">${options(levelOptions, current.level)}</select></label>
+     <label class="togline"><input id="autoApply" type="checkbox" ${liveApply ? 'checked' : ''}>自动应用</label>` +
+    (!liveApply ? button('应用', 'apply', '', 'primary') : '') +
+    iconButton('保存筛选预设', 'savePreset', 'Star') +
+    iconButton('清空筛选', 'clearFilter', 'Eraser');
+  $('extraConditions').innerHTML = rules
     .map(
-      (d, i) =>
-        `<div class="sourceTabGroup ${d === current ? 'current' : ''}"><button class="srcTab ${d === current ? 'on' : ''}" data-do="tab:${i}">${icon('FileText')}<span>${escapeHTML(d.name)}</span></button>${iconButton('关闭 ' + d.name, 'closeTab:' + i, 'X', 'tabClose')}</div>`,
+      (r, i) =>
+        `<div class="conditionRow" role="group" aria-label="条件 ${i + 1}">
+      <input type="checkbox" title="启用条件" aria-label="启用条件 ${i + 1}" data-filter="${i}:on" ${r.on ? 'checked' : ''}>
+      <div class="expression">
+        <select aria-label="字段" data-filter="${i}:field">${options(fieldOptions, r.field)}</select>
+        <select aria-label="匹配方式" data-filter="${i}:exclude">${options(
+          [
+            ['no', '包含'],
+            ['yes', '排除'],
+          ],
+          r.exclude ? 'yes' : 'no',
+        )}</select>
+        <input type="text" class="expr" data-filter="${i}:pattern" aria-label="匹配内容" spellcheck="false" placeholder="输入筛选内容" value="${escapeHTML(r.pattern)}">
+        <button class="tbtn" data-do="caseFlag:${i}" aria-pressed="${r.caseOn}" title="区分大小写">Aa</button>
+        <button class="tbtn" data-do="regexFlag:${i}" aria-pressed="${r.regex}" title="正则表达式">.*</button>
+        ${rules.length > 1 ? iconButton('删除条件', 'removeRule:' + i, 'X') : ''}
+      </div>
+      ${i === rules.length - 1 ? iconButton('添加条件', 'addFilter', 'Plus') : ''}
+    </div>`,
     )
     .join('');
+}
+function renderShelf() {
+  $('savedShelf').hidden = !presets.length;
+  $('savedShelf').innerHTML = presets.length
+    ? `<span>预设</span><div class="presetStrip">${presets.map((r, i) => button(r.name, 'preset:' + i, '', 'savedChip')).join('')}</div>${button('管理', 'presets', 'Settings2', 'subtle')}`
+    : '';
+}
+function renderTabs() {
+  const horizontal = sideBySide[windowSize()];
+  const floating = detached && !detached.closed;
+  document.querySelector('.documentBar').hidden = !current;
+  document.querySelector('.controlDeck').hidden = !current || (mode === 'full' && !floating);
+  $('modes').hidden = !!floating;
+  $('sourceTabs').innerHTML =
+    documents
+      .map(
+        (d, i) =>
+          `<div class="sourceTabGroup ${d === current ? 'current' : ''}"><button class="srcTab" title="${escapeHTML(d.name)}" aria-pressed="${d === current}" data-do="tab:${i}">${icon(d.files[0]?.id ? 'FileText' : 'Activity')}<span>${escapeHTML(d.name)}</span></button>${iconButton('关闭 ' + d.name, 'closeTab:' + i, 'X', 'tabClose')}</div>`,
+      )
+      .join('') + iconButton('打开日志 · ' + keyFor('O'), 'open', 'Plus');
+  $('sourceTabs').querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const live = current && !current.files.every((f) => f.id);
+  $('toolgroups').innerHTML =
+    (live ? button('采集状态', 'captureStatus', 'Activity', 'subtle') : '') +
+    iconButton('查找 · ' + keyFor('F'), 'find', 'Search') +
+    iconButton('切换书签 · ' + keyFor('B'), 'bookmark', 'Bookmark') +
+    iconButton('导出日志 · ' + keyFor('Shift+S'), 'export', 'Download');
   $('modes').innerHTML = [
-    ['both', '双栏', 'Columns2'],
+    ['both', horizontal ? '双栏' : '上下', horizontal ? 'Columns2' : 'PanelsTopLeft'],
     ['filtered', '筛选', 'ListFilter'],
     ['full', '全文', 'AlignLeft'],
   ]
-    .map(([id, label, g]) => button(label, id, g, mode === id ? 'on' : ''))
+    .map(
+      ([id, label, g]) =>
+        `<button aria-pressed="${mode === id}" data-do="${id}" title="${label}" aria-label="${label}">${icon(g)}<span>${label}</span></button>`,
+    )
     .join('');
 }
+function styleWindow(body) {
+  body.classList.toggle('dark', prefs.dark);
+  body.classList.toggle('compact', prefs.compact);
+  body.classList.toggle('wrap', prefs.wrap);
+  body.style.setProperty('--log', prefs.size + 'px');
+  body.style.setProperty('--row', rowHeight() + 'px');
+}
+function applyAppearance() {
+  styleWindow(document.body);
+  if (detached && !detached.closed) styleWindow(detached.document.body);
+  $('compact').setAttribute('aria-pressed', String(prefs.compact));
+  $('appearance').innerHTML =
+    iconButton(prefs.dark ? '浅色模式' : '深色模式', 'theme', prefs.dark ? 'Sun' : 'Moon') +
+    iconButton('外观设置', 'settings', 'Settings2');
+}
+function updateAppearance(dark, compact, size, wrap = prefs.wrap) {
+  const resize = wrap !== prefs.wrap || compact !== prefs.compact || size !== prefs.size;
+  const anchors = resize ? panelViews.map((pane) => pane.readingAnchor()) : [];
+  Object.assign(prefs, { dark, compact, size, wrap });
+  applyAppearance();
+  if (resize) panelViews.forEach((pane, i) => pane.restoreAnchor(anchors[i]));
+  persist('prefs', prefs);
+}
 function render() {
-  document.body.classList.toggle('dark', prefs.dark);
-  document.body.style.setProperty('--log', prefs.size + 'px');
-  document.body.style.setProperty('--row', prefs.compact ? '26px' : '32px');
+  applyAppearance();
   renderTabs();
   renderRules();
   renderShelf();
@@ -516,9 +685,9 @@ function render() {
 }
 
 const MAX_SCROLL_HEIGHT = 8_000_000;
-const PAGE_STEP = 32;
+const PAGE_STEP = 24;
 function rowHeight() {
-  return prefs.compact ? 26 : 32;
+  return prefs.compact ? Math.max(20, Number(prefs.size) + 8) : 32;
 }
 function rowColumns() {
   return prefs.raw
@@ -553,80 +722,126 @@ function processBadge(row) {
     '</span>'
   );
 }
-function paintField(text, field, ranges) {
+function paintField(text, field, ranges, paints) {
   const hits = ranges?.[field] || [];
   if (!hits.length) return escapeHTML(text);
   let out = '',
     at = 0;
   for (const [start, end, colorIndex] of hits) {
     if (start < at || end <= start || end > text.length) continue;
-    const c = colors[colorIndex];
+    const c = paints[colorIndex];
     if (!c) continue;
     out += escapeHTML(text.slice(at, start));
     const value = escapeHTML(text.slice(start, end)),
       color = colorValues[c.color];
     out +=
-      c.style === 'under'
-        ? `<span class="under" style="text-decoration-color:${color}">${value}</span>`
-        : `<mark style="background:${color}">${value}</mark>`;
+      c.style === 'match'
+        ? `<span class="match">${value}</span>`
+        : c.style === 'under'
+          ? `<span class="under" style="text-decoration-color:${color}">${value}</span>`
+          : `<mark style="background:${color}">${value}</mark>`;
     at = end;
   }
   return out + escapeHTML(text.slice(at));
 }
-// Regex coloring is isolated so a costly expression cannot block scroll or input.
-function computePaint(records) {
-  if (!colors.some((c) => c.on)) return Promise.resolve({});
-  return new Promise((resolve) => {
-    const worker = new Worker('/paint.js');
-    const timer = setTimeout(() => {
-      worker.terminate();
-      resolve({});
-    }, 500);
-    const finish = (data) => {
-      clearTimeout(timer);
-      worker.terminate();
-      resolve(data);
+// Keep regular expressions off the UI thread. Only the newest visible page
+// needs decoration, even when a previous job is still running.
+class PagePainter {
+  submit(records, rules, apply) {
+    this.next = { records, rules, apply };
+    if (!this.busy) this.run();
+  }
+  run() {
+    const { records, rules, apply } = this.next;
+    this.next = null;
+    this.busy = true;
+    this.worker ??= new Worker('/paint.js');
+    const finish = (ranges) => {
+      clearTimeout(this.timer);
+      this.busy = false;
+      this.worker.onmessage = this.worker.onerror = null;
+      if (!ranges) {
+        this.worker.terminate();
+        this.worker = null;
+      }
+      if (this.next) this.run();
+      else if (ranges) apply(ranges);
     };
-    worker.onmessage = (e) => finish(e.data);
-    worker.onerror = () => finish({});
-    worker.postMessage({ records, rules: colors });
-  });
+    this.timer = setTimeout(() => finish(null), 500);
+    this.worker.onmessage = (e) => finish(e.data);
+    this.worker.onerror = () => finish(null);
+    this.worker.postMessage({ records, rules });
+  }
+  destroy() {
+    clearTimeout(this.timer);
+    this.worker?.terminate();
+  }
 }
 class LogPane {
   constructor(doc, kind) {
     this.doc = doc;
     this.kind = kind;
     this.start = -1;
-    this.serial = 0;
     this.dead = false;
     this.raf = 0;
     this.cache = new Map();
+    this.painter = new PagePainter();
     this.count = kind === 'full' ? doc.total : doc.onlyBooks ? doc.bookmarks.size : doc.matched;
     this.root = document.createElement('section');
     this.root.className = 'pane';
-    const title = kind === 'full' ? '全文上下文' : doc.onlyBooks ? '仅书签' : '筛选结果';
+    const title = kind === 'full' ? '全文上下文' : '筛选结果';
+    const tools =
+      kind === 'full'
+        ? iconButton('跳转到原行 · ' + keyFor('G'), 'jump', 'CornerDownRight')
+        : `<button class="subtle" aria-pressed="${doc.onlyBooks}" data-do="onlyBooks" title="仅显示书签">${icon('BookmarkCheck')}<span>仅书签</span></button>
+         <button class="subtle locate" data-do="locate" title="在全文定位" ${doc.selection.filtered ? '' : 'disabled'}>${icon('Crosshair')}<span>在全文定位</span></button>`;
     this.root.setAttribute('aria-label', title);
-    this.root.innerHTML = `<div class="paneHead">${icon(kind === 'full' ? 'AlignLeft' : 'ListFilter')}<strong>${title}</strong><span class="count">${this.count.toLocaleString()}</span><small></small>${kind === 'full' ? iconButton('跳转到原行', 'jump', 'CornerDownRight') : iconButton('在全文定位', 'locate', 'Crosshair')}</div><div class="scroll" data-scroll="${kind}" tabindex="0"><table class="logtable"><colgroup></colgroup><thead></thead><tbody></tbody></table></div>`;
+    this.root.innerHTML = `<div class="paneHead">${icon(kind === 'full' ? 'AlignLeft' : 'ListFilter')}<strong>${kind === 'full' ? '全文' : title}</strong><span class="count">${this.count.toLocaleString()}</span><small></small>${tools}</div><div class="scroll" data-scroll="${kind}" tabindex="0"><table class="logtable"><colgroup></colgroup><thead></thead><tbody></tbody></table></div>`;
     this.scroller = this.root.querySelector('.scroll');
     this.body = this.root.querySelector('tbody');
+    this.root.style.setProperty('--gutter', Math.max(55, String(doc.total).length * 7 + 29) + 'px');
     this.setColumns(rowColumns());
     this.scroller.addEventListener('scroll', () => {
-      this.doc.scroll[kind] = this.firstVisible();
       if (!this.raf)
         this.raf = requestAnimationFrame(() => {
           this.raf = 0;
+          this.doc.scroll[kind] = this.firstVisible();
           this.requestPage();
         });
     });
-    this.resize = new ResizeObserver(() => this.requestPage(true));
+    this.scroller.addEventListener('pointerdown', (e) => beginSelection(this, e));
+    this.resize = new ResizeObserver(() => {
+      if (this.dead) return;
+      if (prefs.wrap && this.records?.length && this.measuredWidth !== this.scroller.clientWidth)
+        this.positionSpacers();
+      this.requestPage();
+    });
   }
   setColumns(fields) {
     this.columns = [['id', '原行'], ...fields];
+    const table = this.root.querySelector('table');
+    let minWidth, wrapColumns;
+    if (fields[0]?.[0] === 'raw') {
+      minWidth = '100%';
+      wrapColumns = 72;
+    } else if (fields.some(([field]) => field.startsWith('field'))) {
+      minWidth = Math.max(380, fields.length * 100) + 'px';
+      wrapColumns = fields.length * 72;
+    } else {
+      // Leave the message a readable width even at the minimum split.
+      wrapColumns = 42 + 72 + (prefs.time ? 90 : 0) + (prefs.pid ? 48 : 0) + (prefs.tag ? 50 : 0);
+      const width = 220 + (prefs.pid ? 65 : 0) + (prefs.tag ? 82 : 0);
+      minWidth = prefs.time ? `calc(${width + 20}px + 13ch)` : width + 'px';
+    }
+    table.style.setProperty('--table-width', minWidth);
+    table.style.setProperty('--wrap-columns', wrapColumns + 'px');
     this.root.querySelector('colgroup').innerHTML = this.columns
       .map(([field]) => `<col class="col-${field}">`)
       .join('');
     this.root.querySelector('thead').innerHTML =
-      '<tr>' + this.columns.map(([, text]) => `<th>${escapeHTML(text)}</th>`).join('') + '</tr>';
+      '<tr>' +
+      this.columns.map(([field, text]) => `<th class="head-${field}">${escapeHTML(text)}</th>`).join('') +
+      '</tr>';
   }
   syncFormatColumns(names) {
     if (prefs.raw || !names?.length || !(prefs.allCols || this.doc.format !== 'threadtime')) return;
@@ -648,64 +863,180 @@ class LogPane {
     );
   }
   get pitch() {
+    if (this.layout) return Math.min(this.layout.mean, MAX_SCROLL_HEIGHT / Math.max(1, this.count));
+    if (this.count * rowHeight() <= MAX_SCROLL_HEIGHT) return rowHeight();
     const logicalSpan = this.count - this.viewportHeight / rowHeight();
     return logicalSpan > 0 ? (this.physicalHeight - this.viewportHeight) / logicalSpan : rowHeight();
   }
-  positionSpacers() {
+  // Only the mounted page needs exact heights. Estimate the rest from the
+  // measured rows so a page of long messages cannot dominate the scrollbar.
+  pixelAt(pos) {
+    const page = this.layout;
+    const pitch = this.pitch;
+    if (!page || pos < page.start) return pos * pitch;
+    const i = pos - page.start;
+    const n = page.y.length - 1;
+    const base = page.start * pitch;
+    if (i >= n) return base + page.y[n] + (i - n) * pitch;
+    const k = Math.floor(i);
+    return base + page.y[k] + (i - k) * (page.y[k + 1] - page.y[k]);
+  }
+  positionAt(pixel) {
+    const page = this.layout;
+    const pitch = this.pitch;
+    if (!page || pixel < page.start * pitch) return pixel / pitch;
+    const y = pixel - page.start * pitch;
+    let hi = page.y.length - 1,
+      lo = 0;
+    if (y >= page.y[hi]) return page.start + hi + (y - page.y[hi]) / pitch;
+    while (hi - lo > 1) {
+      const mid = (hi + lo) >>> 1;
+      if (page.y[mid] <= y) lo = mid;
+      else hi = mid;
+    }
+    return page.start + lo + (y - page.y[lo]) / (page.y[hi] - page.y[lo]);
+  }
+  measurePage() {
+    const y = [0];
+    for (const row of this.body.querySelectorAll('tr[data-pos]'))
+      y.push(y.at(-1) + row.getBoundingClientRect().height);
+    const mean = y.at(-1) / this.records.length;
+    this.layout = { start: this.renderedStart, y, mean: Math.max(rowHeight(), mean) };
+    this.measuredWidth = this.scroller.clientWidth;
+  }
+  readingAnchor() {
+    const { scrollTop, clientHeight, scrollHeight } = this.scroller;
+    const first = this.positionAt(scrollTop);
+    const selected = this.doc.selection[this.kind]?.pos;
+    const visible = selected >= Math.floor(first) && this.pixelAt(selected) < scrollTop + this.viewportHeight;
+    const atEnd = scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 1;
+    return { first, selected: visible ? selected : null, atEnd };
+  }
+  restoreAnchor(anchor) {
+    this.layout = null;
+    this.aim = null;
+    if (this.records?.length) {
+      if (prefs.wrap) this.positionSpacers(this.scroller.scrollTop, anchor);
+      else this.positionSpacers(this.anchorTop(anchor));
+    } else if (this.loading) this.body.innerHTML = this.spacer(this.physicalHeight);
+    this.scroller.scrollTop = this.anchorTop(anchor);
+    this.doc.scroll[this.kind] = this.firstVisible();
+    this.requestPage();
+  }
+  anchorTop({ first, selected, atEnd }) {
+    const h = this.viewportHeight;
+    const end = Math.max(0, (this.layout ? this.pixelAt(this.count) : this.physicalHeight) - h);
+    if (this.doc.follow || (atEnd && selected == null)) return end;
+    let top = this.pixelAt(first);
+    if (selected != null) {
+      const bottom = this.layout
+        ? this.pixelAt(selected + 1)
+        : this.pixelAt(selected + 1 - Math.floor(h / rowHeight()));
+      const min = this.layout ? Math.min(this.pixelAt(selected), bottom - h) : bottom;
+      top = Math.max(top, min);
+    }
+    return Math.min(end, Math.round(top));
+  }
+  positionSpacers(scrollTop = this.scroller.scrollTop, anchor) {
+    if (prefs.wrap) {
+      const remaining = Math.max(0, this.count - this.renderedStart - this.records.length);
+      const redraw = this.displaySkip !== 0;
+      if (redraw || !this.layout || this.measuredWidth !== this.scroller.clientWidth) {
+        anchor ??= this.readingAnchor();
+        if (redraw) {
+          this.displaySkip = 0;
+          this.drawRows(this.renderedStart * this.pitch, remaining * this.pitch);
+        }
+        this.measurePage();
+        this.setSpacers(this.renderedStart * this.pitch, remaining * this.pitch);
+        if (
+          this.aim != null &&
+          this.aim >= this.renderedStart &&
+          this.aim < this.renderedStart + this.records.length
+        ) {
+          this.scroller.scrollTop = Math.max(0, this.pixelAt(this.aim) - this.viewportHeight / 3);
+          this.aim = null;
+        } else this.scroller.scrollTop = this.anchorTop(anchor);
+      } else this.setSpacers(this.renderedStart * this.pitch, remaining * this.pitch);
+      return;
+    }
     const first = Math.min(
         Math.max(0, this.count - this.viewportHeight / rowHeight()),
-        this.scroller.scrollTop / this.pitch,
+        scrollTop / this.pitch,
       ),
       n = this.records.length;
-    const topPixels = this.scroller.scrollTop - (first - this.renderedStart) * rowHeight();
+    const topPixels = scrollTop - (first - this.renderedStart) * rowHeight();
     const skip = Math.max(0, Math.min(n, Math.ceil(-topPixels / rowHeight())));
     const top = Math.max(0, topPixels + skip * rowHeight());
     const bottom = Math.max(0, this.physicalHeight - top - (n - skip) * rowHeight());
     if (this.displaySkip !== skip) {
       this.displaySkip = skip;
       this.drawRows(top, bottom);
+      return;
     }
+    this.setSpacers(top, bottom);
+  }
+  setSpacers(top, bottom) {
     this.body.firstElementChild.firstElementChild.style.height = top + 'px';
     this.body.lastElementChild.firstElementChild.style.height = bottom + 'px';
   }
   firstVisible() {
-    return Math.max(0, Math.min(this.count - 1, Math.floor(this.scroller.scrollTop / this.pitch)));
+    return Math.max(0, Math.min(this.count - 1, Math.floor(this.positionAt(this.scroller.scrollTop))));
   }
   spacer(height) {
     return `<tr aria-hidden="true" class="virtualSpace"><td colspan="${this.columns.length}" style="height:${height}px"></td></tr>`;
   }
-  mount() {
+  mount(initialPages) {
     this.body.innerHTML = this.spacer(this.physicalHeight);
-    this.scroller.scrollTop = this.doc.scroll[this.kind] * this.pitch;
+    this.scroller.scrollTop = this.doc.follow ? this.physicalHeight : this.pixelAt(this.doc.scroll[this.kind]);
     this.resize.observe(this.scroller);
-    this.requestPage();
+    this.requestPage(false, initialPages);
   }
   destroy() {
     this.dead = true;
-    this.serial++;
+    this.painter.destroy();
     cancelAnimationFrame(this.raf);
     this.resize.disconnect();
   }
   navigate(offset) {
     this.doc.scroll[this.kind] = Math.max(0, offset);
-    this.scroller.scrollTop = this.doc.scroll[this.kind] * this.pitch;
+    this.scroller.scrollTop = this.pixelAt(this.doc.scroll[this.kind]);
     this.requestPage(true);
   }
-  async requestPage(force = false) {
+  async requestPage(force = false, initialPages) {
     if (this.dead) return;
-    const first = this.firstVisible(),
-      start = Math.floor(Math.max(0, first - 12) / PAGE_STEP) * PAGE_STEP;
-    const wanted = Math.min(
-      300,
-      Math.max(80, Math.ceil(this.scroller.clientHeight / rowHeight()) + PAGE_STEP + 32),
-    );
-    if (!force && start === this.start && wanted === this.wanted) {
-      if (this.records?.length && this.renderedStart === start) this.positionSpacers();
+    const visible = Math.ceil(this.scroller.clientHeight / rowHeight());
+    // Near the end a compressed spacer can fit more records than the viewport.
+    // Include the final page when the scrollbar reaches the bottom.
+    let first = this.firstVisible();
+    if (prefs.wrap) {
+      const { scrollTop, scrollHeight, clientHeight } = this.scroller;
+      if (this.aim != null) first = this.aim;
+      else if (scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 1)
+        first = Math.max(0, this.count - visible);
+    }
+    const start = Math.floor(Math.max(0, first - 12) / PAGE_STEP) * PAGE_STEP;
+    const wanted = Math.min(300, visible + PAGE_STEP + 20);
+    // A shorter viewport, toolbar toggle or split drag can reuse the page.
+    const covered = first + visible + 4 <= start + this.wanted || start + this.wanted >= this.count;
+    if (!force && start === this.start && covered) {
+      if (
+        this.records?.length &&
+        this.renderedStart === start &&
+        !prefs.wrap &&
+        this.physicalHeight < this.count * rowHeight()
+      )
+        this.positionSpacers();
       return;
     }
+    if (this.loading) {
+      this.pending = true;
+      this.forceNext ||= force;
+      return;
+    }
+    this.loading = true;
     this.start = start;
     this.wanted = wanted;
-    const ticket = ++this.serial;
     try {
       const doc = this.doc,
         scope = this.kind === 'full' ? 'full' : filteredScope(doc),
@@ -713,40 +1044,95 @@ class LogPane {
       let next = start,
         total = this.count;
       do {
-        const page = await api('page', {
-          session: doc.session,
-          scope,
-          start: next,
-          limit: wanted - items.length,
-        });
-        if (this.dead || this.serial !== ticket) return;
+        const limit = wanted - items.length;
+        const key = next + ':' + limit;
+        let request = initialPages?.get(key);
+        if (!request) {
+          request = api('page', {
+            session: doc.session,
+            scope: initialPages ? 'full' : scope,
+            start: next,
+            limit,
+          });
+          initialPages?.set(key, request);
+        }
+        const page = await request;
+        if (this.dead) return;
         this.syncFormatColumns(page.columnNames);
         total = page.total;
         items.push(...page.rows);
         if (!page.rows.length || page.next <= next) break;
         next = page.next;
       } while (items.length < wanted && next < total);
+      // A newer live update already queued a read at the new tail.
+      if (this.forceNext) {
+        this.start = -1;
+        return;
+      }
       if (this.kind === 'full' && !doc.files.every((f) => f.id)) {
         doc.total = Math.max(doc.total, total);
         total = doc.total;
       }
-      this.count = total;
-      this.root.querySelector('.count').textContent = total.toLocaleString();
-      const ranges = await computePaint(items);
-      if (this.dead || this.serial !== ticket) return;
+      if (this.kind === 'filtered' && !doc.onlyBooks && doc.bookmarks.size) {
+        const extra = total - doc.matched;
+        this.extraBookmarks = Math.max(0, Math.min(doc.bookmarks.size, extra));
+        this.root.querySelector('.paneHead small').textContent =
+          extra > 0 ? `${doc.matched.toLocaleString()} 条匹配 · ${extra} 条书签` : '';
+      }
+      const adjustTail = doc.follow && this.count !== total;
+      if (this.count !== total) {
+        this.count = total;
+        this.root.querySelector('.count').textContent = total.toLocaleString();
+      }
+      if (this.pending) {
+        const now = this.firstVisible();
+        if (!prefs.wrap && (now < start || now >= start + wanted)) {
+          this.start = -1;
+          return;
+        }
+      }
       this.cache = new Map(items.map((row) => [Number(row.id), row]));
       this.records = items;
-      this.ranges = ranges;
+      this.ranges = {};
       this.renderedStart = start;
       this.displaySkip = -1;
-      if (items.length) this.positionSpacers();
-      else
-        this.body.innerHTML = `<tr><td colspan="${this.columns.length}" class="empty">${this.kind === 'full' ? '此来源为空' : '当前没有匹配行'}</td></tr>`;
+      if (items.length) {
+        this.positionSpacers();
+        if (adjustTail) this.scroller.scrollTop = this.scroller.scrollHeight;
+        this.decorate();
+      } else
+        this.body.innerHTML = `<tr><td colspan="${this.columns.length}" class="empty">${!doc.total ? (doc.files.every((f) => f.id) ? '文件为空' : '等待日志…') : doc.onlyBooks ? '还没有书签' : '没有匹配行'}</td></tr>`;
     } catch (err) {
-      if (this.dead || this.serial !== ticket) return;
+      if (this.dead) return;
       this.start = -1;
+      this.records = null;
+      this.cache.clear();
       this.body.innerHTML = `<tr><td colspan="${this.columns.length}" class="empty">${escapeHTML(err.message)} ${button('重试', 'reloadPane:' + this.kind)}</td></tr>`;
+    } finally {
+      this.loading = false;
+      if (this.pending && !this.dead) {
+        const force = this.forceNext;
+        this.pending = this.forceNext = false;
+        this.requestPage(force);
+      }
     }
+  }
+  decorate() {
+    const records = this.records;
+    if (!records?.length) return;
+    const paints = colors.filter((c) => c.on && c.pattern);
+    for (const rule of this.doc.applied) {
+      if (rule.on && !rule.exclude && rule.pattern) paints.push({ ...rule, style: 'match' });
+    }
+    const show = (ranges) => {
+      if (this.dead || this.records !== records || this.paints !== paints) return;
+      this.ranges = ranges;
+      this.displaySkip = -1;
+      this.positionSpacers();
+    };
+    this.paints = paints;
+    if (paints.length) this.painter.submit(records, paints, show);
+    else if (Object.keys(this.ranges).length) show({});
   }
   drawRows(top, bottom) {
     const items = this.records.slice(this.displaySkip),
@@ -754,13 +1140,14 @@ class LogPane {
     const selected = this.doc.selections[this.kind];
     const html = items
       .map((r, j) => {
-        const decorated = ranges[r.id],
+        const pos = this.renderedStart + this.displaySkip + j,
+          decorated = ranges[r.id],
           rowColor = decorated?.$row;
         return (
-          `<tr tabindex="-1" data-pane="${this.kind}" data-idx="${r.id}" data-pos="${this.renderedStart + this.displaySkip + j}" class="${selected.has(r.id) ? 'sel' : ''}" aria-selected="${selected.has(r.id)}"${rowColor !== undefined ? ` style="background:color-mix(in srgb,${colorValues[colors[rowColor]?.color] || 'transparent'} 30%,var(--bg))"` : ''}>` +
+          `<tr tabindex="-1" data-pane="${this.kind}"${r.truncated ? ' data-preview="true"' : ''} data-idx="${r.id}" data-pos="${pos}" class="${selected.has(pos) ? 'sel' : ''}" aria-selected="${selected.has(pos)}"${rowColor !== undefined ? ` style="background:color-mix(in srgb,${colorValues[this.paints[rowColor]?.color] || 'transparent'} 30%,var(--bg))"` : ''}>` +
           this.columns
             .map(([field]) => {
-              if (field === 'id') return `<td class="nm">${r.bookmarked ? '◆ ' : ''}${r.id}</td>`;
+              if (field === 'id') return `<td class="nm${r.bookmarked ? ' bookmarked' : ''}">${r.id}</td>`;
               let text = String(r[field] ?? ''),
                 paintKey = field;
               if (field.startsWith('field')) {
@@ -782,40 +1169,48 @@ class LogPane {
                 (field.startsWith('field') && Number(field.slice(5)) === this.columns.length - 2)
                   ? processBadge(r)
                   : '';
-              return `<td class="${field === 'time' ? 'tm' : field === 'tag' ? 'tagcol' : 'msg'}">${badge}${paintField(text, paintKey, decorated)}</td>`;
+              return `<td class="${field === 'time' ? 'tm' : field === 'tag' ? 'tagcol' : 'msg'}">${badge}${paintField(text, paintKey, decorated, this.paints)}</td>`;
             })
             .join('') +
           '</tr>'
         );
       })
       .join('');
-    const range = captureTextRange(this.body);
-    if (range) this.doc.textRanges[this.kind] = range;
-    // Install both virtual spacers with the new rows in a single DOM write.
-    // Selection APIs can force layout synchronously. A zero-height intermediate
-    // table would clamp a deep viewport to the first page before range restore.
     this.body.innerHTML = this.spacer(top) + html + this.spacer(bottom);
-    if (!this.body.ownerDocument.getSelection()?.toString()) this.doc.textRanges[this.kind]?.(this.body);
   }
 }
+function refreshResults(doc) {
+  const index = panelViews.findIndex((p) => p.kind === 'filtered');
+  if (index < 0) return;
+  const old = panelViews[index];
+  const next = new LogPane(doc, 'filtered');
+  old.destroy();
+  old.root.replaceWith(next.root);
+  panelViews[index] = next;
+  next.mount();
+  refreshSelectionContext();
+}
 function renderPanes() {
+  const horizontal = sideBySide[windowSize()];
   for (const p of panelViews) p.destroy();
   panelViews = [];
   const root = $('panels');
   root.replaceChildren();
   root.className = 'panels' + (horizontal ? ' horizontal' : '');
   root.style.setProperty('--pane-share', splitPercent + '%');
+  root.hidden = !current;
+  $('welcome').hidden = !!current;
   if (!current) {
     if (detached && !detached.closed) detached.close();
-    root.innerHTML = `<div class="noFile"><h2>打开日志文件</h2><p>选择本地文件，或将日志拖入窗口。</p>${button('打开日志', 'open', 'FolderOpen', 'primary')}</div>`;
+    $('inspect').hidden = true;
+    renderRecent();
     return;
   }
   if (detached && !detached.closed) {
     const popupRoot = detached.document.getElementById('fullRoot');
     popupRoot.replaceChildren();
     detached.document.title = current.name + ' · 全文上下文';
-    detached.document.body.classList.toggle('dark', !!prefs.dark);
-    detached.document.body.style.cssText = document.body.style.cssText;
+    styleWindow(detached.document.body);
     const filtered = new LogPane(current, 'filtered'),
       full = new LogPane(current, 'full');
     panelViews.push(filtered, full);
@@ -836,44 +1231,190 @@ function renderPanes() {
     panelViews.push(p);
     root.append(p.root);
   }
-  for (const p of panelViews) p.mount();
+  // Only share reads during the same mount of identical, static panes.
+  // Later scrolls and edits always use the current scope.
+  const identical =
+    panelViews.length === 2 &&
+    current.files.every((f) => f.id) &&
+    !current.onlyBooks &&
+    !current.appliedLevel &&
+    !current.applied.length &&
+    !current.dirty &&
+    current.total === current.matched;
+  const initialPages = identical ? new Map() : null;
+  for (const p of panelViews) p.mount(initialPages);
 }
-function selectRow(tr, additive = false, range = false) {
-  const p = panelViews.find((p) => p.kind === tr.dataset.pane),
-    row = p?.cache.get(Number(tr.dataset.idx));
-  if (!row) return;
-  const map = current.selections[p.kind],
-    prior = current.selection[p.kind];
-  if (!additive && !range) map.clear();
-  if (range && prior) {
-    const start = Math.min(prior.pos, Number(tr.dataset.pos)),
-      end = Math.max(prior.pos, Number(tr.dataset.pos));
-    for (const el of p.body.querySelectorAll('[data-pos]')) {
-      const pos = Number(el.dataset.pos),
-        r = p.cache.get(Number(el.dataset.idx));
-      if (r && pos >= start && pos <= end) map.set(r.id, r);
+// Positions in the filtered pane are not source IDs. Keep intervals so that
+// even a very large Shift selection needs no additional reads until copied.
+class RowSelection {
+  constructor() {
+    this.clear();
+  }
+  clear() {
+    this.anchor = null;
+    this.ranges = [];
+  }
+  get size() {
+    return this.ranges.reduce((n, [a, b]) => n + b - a + 1, 0);
+  }
+  has(pos) {
+    return this.ranges.some(([a, b]) => pos >= a && pos <= b);
+  }
+  extend(anchor, pos, base = []) {
+    this.anchor = anchor;
+    const ranges = [...base, [Math.min(anchor, pos), Math.max(anchor, pos)]];
+    this.ranges = [];
+    for (const [a, b] of ranges.sort((left, right) => left[0] - right[0])) {
+      const last = this.ranges.at(-1);
+      if (last && last[1] + 1 >= a) last[1] = Math.max(last[1], b);
+      else this.ranges.push([a, b]);
     }
-  } else if (additive && map.has(row.id)) map.delete(row.id);
-  else map.set(row.id, row);
+  }
+  remove(pos) {
+    this.ranges = this.ranges.flatMap(([a, b]) =>
+      pos < a || pos > b
+        ? [[a, b]]
+        : [
+            [a, pos - 1],
+            [pos + 1, b],
+          ].filter(([lo, hi]) => lo <= hi),
+    );
+    this.anchor = this.ranges.at(-1)?.[1] ?? null;
+  }
+}
+async function* selectedPages(doc, kind) {
+  const selection = doc.selections[kind];
+  if (!selection.size) throw Error('请先选择一行日志');
+  const ranges = selection.ranges;
+  const pane = panelViews.find((p) => p.kind === kind && p.doc === doc);
+  const scope = kind === 'full' ? 'full' : filteredScope(doc);
+  for (const [first, last] of ranges) {
+    let start = first;
+    while (start <= last) {
+      const limit = Math.min(last - start + 1, 300);
+      const index = start - pane?.renderedStart;
+      const rows =
+        index >= 0 && index < pane.records?.length
+          ? pane.records.slice(index, index + limit)
+          : (await api('page', { session: doc.session, scope, start, limit })).rows;
+      if (!rows.length || doc.closed || selection.ranges !== ranges) throw Error('选区已变化，请重新选择');
+      yield rows;
+      start += rows.length;
+    }
+  }
+}
+async function selectedText(doc, kind) {
+  const lines = [];
+  for await (const rows of selectedPages(doc, kind)) {
+    for (const row of rows) lines.push(row.truncated ? await copyRaw(doc, row) : row.raw);
+  }
+  return lines.join('\n');
+}
+function showSelection(p, row, pos, dragging = false) {
   lastPane = p.kind;
-  current.selection[p.kind] = { ...row, pos: Number(tr.dataset.pos) };
-  if (!current.files.every((f) => f.id)) current.follow = false;
+  p.doc.selection[p.kind] = row ? { ...row, pos } : null;
+  p.doc.follow = false;
+  syncSelection(p);
+  renderStatus();
+  if (!dragging) refreshSelectionContext();
+}
+function beginSelection(p, event) {
+  const tr = event.target.closest('tr[data-pos]');
+  if (!tr || event.button !== 0 || !event.isPrimary) return;
+  event.preventDefault();
+  const scroller = p.scroller;
+  const owner = scroller.ownerDocument;
+  owner.getSelection()?.removeAllRanges();
+  scroller.focus({ preventScroll: true });
+  const selection = p.doc.selections[p.kind];
+  const start = Number(tr.dataset.pos);
+  const anchor = event.shiftKey ? (selection.anchor ?? start) : start;
+  const additive = event.ctrlKey || event.metaKey;
+  const base = additive ? selection.ranges : [];
+  let end = start;
+  let dragging = false;
+  function extend(pos) {
+    const row = p.records[pos - p.renderedStart];
+    if (!row) return;
+    end = pos;
+    selection.extend(anchor, pos, base);
+    showSelection(p, row, pos, dragging);
+  }
+  if (additive && !event.shiftKey && selection.has(start)) {
+    selection.remove(start);
+    const pos = selection.anchor;
+    const row = pos === null ? null : p.records[pos - p.renderedStart];
+    showSelection(p, row, pos);
+    if (pos !== null && !row) {
+      const snapshot = selection.ranges;
+      const scope = p.kind === 'full' ? 'full' : filteredScope(p.doc);
+      api('page', { session: p.doc.session, scope, start: pos, limit: 1 })
+        .then(({ rows }) => {
+          if (!p.dead && selection.ranges === snapshot && lastPane === p.kind) showSelection(p, rows[0], pos);
+        })
+        .catch((err) => notify(err.message));
+    }
+  } else extend(start);
+
+  let frame = 0;
+  function track(e) {
+    cancelAnimationFrame(frame);
+    if (p.dead || e.pointerId !== event.pointerId) return;
+    const box = scroller.getBoundingClientRect();
+    const top = box.top + scroller.clientHeight - p.viewportHeight;
+    const bottom = box.top + scroller.clientHeight;
+    const contentEnd = Math.min(bottom, p.body.getBoundingClientRect().bottom);
+    const y = Math.min(contentEnd - 1, Math.max(top + 1, e.clientY));
+    const target = owner.elementFromPoint(box.left + 12, y)?.closest('tr[data-pos]');
+    if (target && p.body.contains(target) && Number(target.dataset.pos) !== end) {
+      if (!dragging && e.buttons === 1) scroller.setPointerCapture(e.pointerId);
+      dragging = true;
+      extend(Number(target.dataset.pos));
+    }
+    const delta = e.clientY < top ? e.clientY - top : e.clientY > bottom ? e.clientY - bottom : 0;
+    if (delta) {
+      const before = scroller.scrollTop;
+      scroller.scrollTop += Math.sign(delta) * Math.min(32, 3 + Math.abs(delta) / 3);
+      if (scroller.scrollTop !== before) frame = requestAnimationFrame(() => track(e));
+    }
+  }
+  function finish() {
+    cancelAnimationFrame(frame);
+    owner.removeEventListener('pointermove', track);
+    owner.removeEventListener('pointerup', finish);
+    owner.removeEventListener('pointercancel', finish);
+    owner.defaultView.removeEventListener('blur', finish);
+    if (dragging && !p.dead) refreshSelectionContext();
+  }
+  owner.addEventListener('pointermove', track);
+  owner.addEventListener('pointerup', finish);
+  owner.addEventListener('pointercancel', finish);
+  owner.defaultView.addEventListener('blur', finish);
+}
+function syncSelection(p) {
+  const map = p.doc.selections[p.kind];
   for (const node of p.body.querySelectorAll('[data-idx]')) {
-    const on = map.has(Number(node.dataset.idx));
+    const on = map.has(Number(node.dataset.pos));
+    if (node.classList.contains('sel') === on) continue;
     node.classList.toggle('sel', on);
     node.setAttribute('aria-selected', String(on));
   }
-  renderStatus();
-  refreshSelectionContext();
 }
-async function locate(doc, scope, offset) {
+async function locate(doc, scope, offset, extend = false) {
   if (!doc || !Number.isSafeInteger(offset) || offset < 0) throw Error('原行号无效');
+  const selection = doc.selections[scope];
+  const snapshot = selection.ranges;
   const visibleScope = scope === 'full' ? 'full' : filteredScope(doc);
-  const page = await api('page', { session: doc.session, scope: visibleScope, start: offset, limit: 1 });
-  if (!page.rows.length) throw Error('原行已超出当前范围');
-  if (current !== doc) return;
-  doc.selection[scope] = { ...page.rows[0], pos: offset };
-  doc.selections[scope] = new Map([[page.rows[0].id, page.rows[0]]]);
+  const view = panelViews.find((p) => p.kind === scope && p.doc === doc);
+  const cached = view?.records?.[offset - view.renderedStart];
+  const row =
+    cached ||
+    (await api('page', { session: doc.session, scope: visibleScope, start: offset, limit: 1 })).rows[0];
+  if (current !== doc || selection.ranges !== snapshot) return;
+  if (!row) throw Error('原行已超出当前范围');
+  doc.follow = false;
+  doc.selection[scope] = { ...row, pos: offset };
+  selection.extend(extend ? (selection.anchor ?? offset) : offset, offset);
   lastPane = scope;
   if (mode !== 'both' && mode !== scope) {
     mode = 'both';
@@ -881,10 +1422,38 @@ async function locate(doc, scope, offset) {
     renderPanes();
   }
   const pane = panelViews.find((p) => p.kind === scope);
-  pane?.navigate(offset);
+  if (pane) {
+    const first = pane.firstVisible();
+    const visible = Math.floor(pane.viewportHeight / rowHeight());
+    if (prefs.wrap) {
+      const top = pane.pixelAt(offset);
+      if (
+        !cached ||
+        top < pane.scroller.scrollTop ||
+        pane.pixelAt(offset + 1) > pane.scroller.scrollTop + pane.viewportHeight
+      ) {
+        if (!cached) pane.aim = offset;
+        pane.scroller.scrollTop = Math.max(0, top - (cached ? pane.viewportHeight / 3 : 0));
+        pane.requestPage();
+      }
+    } else if (offset < first + 1 || offset >= first + visible - 1) {
+      pane.scroller.scrollTop = Math.max(0, offset - Math.floor(visible / 3)) * pane.pitch;
+      pane.requestPage();
+    }
+    syncSelection(pane);
+  }
+  pane?.scroller.focus({ preventScroll: true });
   refreshSelectionContext();
   renderStatus();
 }
+narrowWindow.addEventListener('change', () => {
+  if (!current) return;
+  const horizontal = sideBySide[windowSize()];
+  $('panels').classList.toggle('horizontal', horizontal);
+  $('panels').querySelector('.splitHandle')?.setAttribute('aria-orientation', horizontal ? 'vertical' : 'horizontal');
+  renderTabs();
+  renderStatus();
+});
 function setSplit(value) {
   splitPercent = Math.min(80, Math.max(20, value));
   $('panels').style.setProperty('--pane-share', splitPercent + '%');
@@ -900,7 +1469,8 @@ $('panels').addEventListener('pointerdown', (e) => {
   bar.setPointerCapture(e.pointerId);
   const move = (ev) => {
     const r = $('panels').getBoundingClientRect();
-    setSplit(100 * (horizontal ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height));
+    const sideBySide = getComputedStyle($('panels')).flexDirection === 'row';
+    setSplit(100 * (sideBySide ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height));
   };
   bar.addEventListener('pointermove', move);
   bar.addEventListener('lostpointercapture', () => bar.removeEventListener('pointermove', move), {
@@ -908,14 +1478,17 @@ $('panels').addEventListener('pointerdown', (e) => {
   });
 });
 
-function showDialog(title, path, body, buttons = button('完成', 'close', '', 'primary'), onSubmit = null) {
+function showDialog(title, body, buttons = button('完成', 'close', '', 'primary'), onSubmit = null) {
   hideMenu();
+  if (finding()) closeDialog();
+  $('dlg').classList.remove('inlineFind');
   modalAction = onSubmit;
   $('dlgTitle').textContent = title;
-  $('dlgPath').textContent = path;
+  $('dlgBody').scrollTop = 0;
   $('dlgBody').innerHTML = body;
   $('dlgFoot').innerHTML = buttons;
   if (!$('dlg').open) $('dlg').showModal();
+  $('dlgBody').querySelector('input[type=text], input[type=number]')?.select();
 }
 function closeDialog() {
   if ($('dlg').open) $('dlg').close();
@@ -936,8 +1509,8 @@ function dialogError(message) {
   }
   node.textContent = message;
 }
-function confirmDialog(title, path, body, label, submit) {
-  showDialog(title, path, body, button('取消', 'close') + button(label, 'submit', '', 'primary'), submit);
+function confirmDialog(title, body, label, submit) {
+  showDialog(title, body, button('取消', 'close') + button(label, 'submit', '', 'primary'), submit);
 }
 function field(label, inner) {
   return `<label class="field"><span>${label}</span>${inner}</label>`;
@@ -962,6 +1535,7 @@ function setMode(value) {
   if (value !== 'both') lastPane = value;
   renderTabs();
   renderPanes();
+  renderStatus();
 }
 async function exportDialog(doc) {
   const scopes = [
@@ -972,29 +1546,32 @@ async function exportDialog(doc) {
   const choices = [
     ['msg', '仅消息正文'],
     ['raw', '含完整头部'],
-    ['source', '来源原始字节'],
+    ['source', '原始文件'],
   ];
   let sources = [],
     loadSources;
   confirmDialog(
     '导出日志',
-    '文件 / 导出',
-    `<div class="two">${field('导出范围', `<select id="expScope">${options(scopes, 'filtered')}</select>`)}${field('行内容', `<select id="expFmt">${options(choices, prefs.raw ? 'raw' : 'msg')}</select>`)}</div><label class="field" id="sourceChoice" hidden><span>原始来源及代次</span><select id="expSource"></select></label><div id="expInfo" class="hint">文本导出保留所选范围内的原始顺序，每条消息以 LF 结尾。</div>`,
-    '导出文本文件',
+    `<div class="two">${field('导出范围', `<select id="expScope">${options(scopes, 'filtered')}</select>`)}${field('行内容', `<select id="expFmt">${options(choices, prefs.raw ? 'raw' : 'msg')}</select>`)}</div><label class="field" id="sourceChoice" hidden><span>原文件</span><select id="expSource"></select></label><div id="expInfo" class="hint">按原行顺序导出，每条一行。</div>`,
+    '导出',
     async () => {
       const format = $('expFmt').value,
         scope = format === 'source' ? 'full' : $('expScope').value;
       let sourceKey;
+      let name = doc.files.length > 1
+        ? doc.files[0].name.replace(/\.[^.]+$/, '') + ' 等 ' + doc.files.length + ' 个文件.log'
+        : doc.name;
       if (format === 'source') {
         await loadSources;
         const source = sources.find((s, j) => String(j) === $('expSource').value);
         if (!source) throw Error('请选择需要导出的来源及代次');
         sourceKey = source.key;
+        name = source.name;
       }
       const reply = await queueChange(doc, () =>
-        api('export', { session: doc.session, scope, format, sourceKey }),
+        api('export', { session: doc.session, scope, format, sourceKey, name }),
       );
-      downloadFile(reply.download, doc.name.replace(/\.[^.]+$/, '') + '-' + scope + '.log');
+      downloadFile(reply.download, reply.filename);
       closeDialog();
       notify(`导出完成 · ${reply.bytes.toLocaleString()} 字节`);
     },
@@ -1020,98 +1597,119 @@ async function exportDialog(doc) {
     if (source) $('expScope').value = 'full';
     $('expInfo').textContent = source
       ? '保留来源的原始编码、换行符和文件末尾。'
-      : '文本导出保留所选范围内的原始顺序，每条消息以 LF 结尾。';
+      : '按原行顺序导出，每条一行。';
   });
 }
-function findDialog(doc) {
+function openFind(doc) {
   const f = doc.find || { pattern: '', scope: lastPane, regex: false, caseOn: false };
-  confirmDialog(
-    '查找日志',
-    '编辑 / 查找',
-    field('查找内容', `<input class="expr" id="findQ" type="text" value="${escapeHTML(f.pattern)}">`) +
-      field(
-        '查找范围',
-        `<select id="findScope">${options(
-          [
-            ['full', '全文'],
-            ['filtered', '筛选结果'],
-          ],
-          f.scope,
-        )}</select>`,
-      ) +
-      `<div class="btnrow"><label class="togline"><input type="checkbox" id="findRegex" ${f.regex ? 'checked' : ''}>正则模式</label><label class="togline"><input type="checkbox" id="findCase" ${f.caseOn ? 'checked' : ''}>区分大小写</label></div>`,
-    '下一处',
-    async () => {
-      doc.find = {
-        pattern: $('findQ').value,
-        scope: $('findScope').value,
-        regex: $('findRegex').checked,
-        caseOn: $('findCase').checked,
-        after: null,
-      };
-      await runFind(doc, false);
-    },
-  );
-  $('findQ').focus();
+  const dialog = $('dlg');
+  if (dialog.open) closeDialog();
+  dialog.classList.add('inlineFind');
+  $('dlgTitle').textContent = '查找';
+  $('dlgBody').innerHTML = `<select id="findScope" aria-label="查找范围">${options(
+    [
+      ['full', '全文'],
+      ['filtered', '筛选结果'],
+    ],
+    f.scope,
+  )}</select>
+     <input class="expr" id="findQ" aria-label="查找内容" placeholder="查找" type="text" spellcheck="false" value="${escapeHTML(f.pattern)}">
+     <label class="togline"><input type="checkbox" id="findCase" ${f.caseOn ? 'checked' : ''}>区分大小写</label>
+     <label class="togline"><input type="checkbox" id="findRegex" ${f.regex ? 'checked' : ''}>正则</label>`;
+  $('dlgFoot').innerHTML =
+    iconButton('上一处 · Shift + Enter', 'prev', 'ArrowUp') +
+    iconButton('下一处 · Enter', 'submit', 'ArrowDown');
+  modalAction = () => runFind(doc, false);
+  dialog.show();
+  $('findQ').select();
+}
+function finding() {
+  return $('dlg').open && $('dlg').classList.contains('inlineFind');
 }
 async function runFind(doc, backwards) {
-  if (!doc.find) {
-    findDialog(doc);
-    return;
+  const bar = finding() && $('findQ');
+  if (bar) {
+    $('dlgError')?.remove();
+    const values = {
+      pattern: bar.value,
+      scope: $('findScope').value,
+      regex: $('findRegex').checked,
+      caseOn: $('findCase').checked,
+    };
+    if (Object.keys(values).some((key) => doc.find?.[key] !== values[key])) {
+      doc.find = { ...values, after: null };
+    }
   }
-  const f = doc.find,
-    scope = f.scope === 'full' ? 'full' : filteredScope(doc);
-  if (!f.pattern) throw Error('填写查找内容');
-  const hit = await queueChange(doc, () =>
-    api('find', {
-      session: doc.session,
-      scope,
-      pattern: f.pattern,
-      regex: f.regex,
-      caseOn: f.caseOn,
-      after: f.after ?? null,
-      backwards,
-    }),
-  );
+  if (!doc.find) return openFind(doc);
+  const f = doc.find;
+  if (!f.pattern) throw Error('请输入查找内容');
+  const scope = f.scope === 'full' ? 'full' : filteredScope(doc);
+  const hit = await queueChange(doc, () => api('find', { session: doc.session, ...f, scope, backwards }));
+  if (doc !== current || doc.find !== f || (bar && (!finding() || bar !== $('findQ')))) return;
   if (hit.id === null) {
-    dialogError(f.after == null ? '此范围没有匹配行' : '此方向没有更多匹配');
+    dialogError(f.after == null ? '没有匹配行' : '没有更多匹配');
     return;
   }
   f.after = hit.id;
   await locate(doc, f.scope, hit.offset);
-  closeDialog();
-  notify(`定位原行 ${hit.id}`);
+  if (bar && finding()) bar.focus();
 }
 async function toggleBookmark(doc) {
-  const items = [...doc.selections[lastPane].values()];
-  if (!items.length) items.push(getRow());
-  const on = items.some((row) => !doc.bookmarks.has(row.id) && !row.bookmarked);
+  const kind = lastPane;
+  const ids = [];
+  // Static files retain every original row. A full-pane range therefore
+  // needs no page reads, unlike a filtered pane or a rolling capture.
+  if (kind === 'full' && doc.files.every((file) => file.id)) {
+    for (const [first, last] of doc.selections.full.ranges)
+      for (let id = first; id <= last; id++) ids.push(id);
+  } else {
+    for await (const page of selectedPages(doc, kind))
+      for (const row of page) ids.push(row.id);
+  }
+  if (!ids.length) throw Error('请先选择一行日志');
   await queueChange(doc, async () => {
-    for (const row of items) {
-      await api('bookmark', { session: doc.session, id: row.id, on });
-      if (on) doc.bookmarks.add(row.id);
-      else doc.bookmarks.delete(row.id);
-      for (const scope of ['full', 'filtered']) {
-        const entry = doc.selections[scope].get(row.id);
-        if (entry) entry.bookmarked = on;
-        if (doc.selection[scope]?.id === row.id) doc.selection[scope].bookmarked = on;
-      }
+    const on = ids.some((id) => !doc.bookmarks.has(id));
+    let completed = 0;
+    let failure;
+    try {
+      await writeBookmarks(doc.session, ids, on, (batch) => {
+        for (const id of batch) {
+          if (on) doc.bookmarks.add(id);
+          else doc.bookmarks.delete(id);
+        }
+        completed += batch.length;
+      });
+    } catch (err) {
+      if (!completed) throw err;
+      failure = err;
     }
-    if (current === doc) renderPanes();
+    // Only acknowledged batches affect the view, even if a later batch fails.
+    for (const row of Object.values(doc.selection)) {
+      if (row) row.bookmarked = doc.bookmarks.has(row.id);
+    }
+    if (doc.onlyBooks || ((doc.appliedLevel || doc.applied.length) && (!on || kind === 'full')))
+      resetFilteredSelection(doc, false);
+    if (current === doc) {
+      const focused = panelViews.find((p) => p.scroller.ownerDocument.activeElement === p.scroller);
+      renderPanes();
+      if (focused)
+        panelViews.find((p) => p.kind === focused.kind)?.scroller.focus({ preventScroll: true });
+      renderStatus();
+      refreshSelectionContext();
+    }
     await rememberView(doc);
+    if (failure) throw Error('已处理 ' + completed.toLocaleString() + ' 行，剩余书签未更新。' + failure.message);
   });
 }
 async function detailDialog() {
-  const doc = requireSource(),
-    selected = [...doc.selections[lastPane].values()].sort((a, b) => a.id - b.id);
-  if (selected.length > 1) {
-    const rows = [];
-    for (const r of selected) rows.push(await copyRaw(doc, r));
+  const doc = requireSource();
+  const count = doc.selections[lastPane].size;
+  if (count > 1) {
+    const text = await selectedText(doc, lastPane);
     if (current !== doc) return;
     showDialog(
-      '选中 ' + rows.length + ' 行',
-      '编辑 / 原文详情',
-      '<div tabindex="0" class="summary details">' + escapeHTML(rows.join('\n')) + '</div>',
+      '选中 ' + count + ' 行',
+      '<div tabindex="0" class="summary details">' + escapeHTML(text) + '</div>',
       button('复制选中行', 'copy', 'Copy') + button('完成', 'close', '', 'primary'),
     );
     return;
@@ -1123,27 +1721,18 @@ async function detailDialog() {
   }
   showDialog(
     `原行 ${r.id}`,
-    '编辑 / 原文详情',
     `<div class="hint">${escapeHTML(current.name)} · ${new TextEncoder().encode(r.raw).length} 字节</div><div tabindex="0" class="summary details">${escapeHTML(r.raw)}</div>`,
     button('复制原文', 'copy', 'Copy') + button('完成', 'close', '', 'primary'),
   );
 }
 async function copySelected() {
-  const doc = requireSource(),
-    rows = [...doc.selections[lastPane].values()].sort((a, b) => a.id - b.id);
-  let selected = window.getSelection()?.toString() || doc.copiedSpan;
-  if (!selected) {
-    const lines = [];
-    for (const r of rows.length ? rows : [getRow()]) lines.push(await copyRaw(doc, r));
-    selected = lines.join('\n');
-  }
+  const selected = await selectedText(requireSource(), lastPane);
   try {
     await navigator.clipboard.writeText(selected);
     notify('已复制');
   } catch {
     showDialog(
       '复制原文',
-      '编辑 / 复制',
       `<textarea id="copyText" class="expr" rows="5" readonly>${escapeHTML(selected)}</textarea>`,
     );
     $('copyText').select();
@@ -1151,8 +1740,10 @@ async function copySelected() {
 }
 async function testRule(doc, rule) {
   if (!rule.pattern) throw Error('请填写表达式');
-  const result = await api('previewFilter', {session:doc.session,rules:[rule],level:'',limit:4});
-  const examples = result.rows.map(row => `<p>#${row.id}　${escapeHTML(String(row[rule.field] ?? '').slice(0,320))}</p>`);
+  const result = await api('previewFilter', { session: doc.session, rules: [rule], level: '', limit: 4 });
+  const examples = result.rows.map(
+    (row) => `<p>#${row.id}　${escapeHTML(String(row[rule.field] ?? '').slice(0, 320))}</p>`,
+  );
   return `<div class="insSection">命中预览 <span class="count">${Number(result.matched)}</span></div><div class="preview">${examples.join('') || '<p>没有匹配行</p>'}</div>`;
 }
 function regexDialog(doc) {
@@ -1165,7 +1756,6 @@ function regexDialog(doc) {
   });
   showDialog(
     '正则测试台',
-    '正则 / 测试当前来源',
     field('表达式', '<input id="regexExpr" class="expr" type="text" placeholder="例如 code[0-9]+">') +
       field('测试字段', `<select id="regexField">${options(fieldOptions, 'msg')}</select>`) +
       `<label class="togline"><input id="regexCase" type="checkbox">区分大小写</label><div id="rxResult"></div>`,
@@ -1178,6 +1768,7 @@ function regexDialog(doc) {
     const cmd = event.target.closest('button')?.dataset.do;
     if (!['testRegex', 'colorRegex', 'useRegex'].includes(cmd)) return;
     event.stopPropagation();
+    $('dlgError')?.remove();
     const output = $('rxResult'),
       r = read();
     try {
@@ -1194,7 +1785,10 @@ function regexDialog(doc) {
         await applyRules(doc);
       }
     } catch (e) {
-      if (output === $('rxResult')) dialogError(e.message);
+      if (output === $('rxResult')) {
+        output.replaceChildren();
+        dialogError(e.message);
+      }
     }
   };
   footer.onclick = handle;
@@ -1209,7 +1803,6 @@ function regexDialog(doc) {
 function listColors() {
   showDialog(
     '着色规则',
-    '着色 / 管理',
     colors
       .map(
         (r, i) =>
@@ -1233,7 +1826,6 @@ function colorEditor(index = -1, template = {}) {
   });
   showDialog(
     index < 0 ? '新建着色规则' : '编辑着色规则',
-    '着色 / 编辑',
     field('名称', `<input type="text" id="colorName" value="${escapeHTML(r.name)}">`) +
       `<div class="two">${field('字段', `<select id="colorField">${options(fieldOptions, r.field)}</select>`)}${field(
         '颜色',
@@ -1284,9 +1876,12 @@ function colorEditor(index = -1, template = {}) {
 }
 function storePreset() {
   const doc = requireSource();
+  if (doc.dirty) {
+    notify(doc.error ? '请先修正筛选条件' : '请先应用筛选条件');
+    return;
+  }
   confirmDialog(
     '保存筛选预设',
-    '筛选 / 预设',
     field('预设名称', '<input type="text" id="presetName" autocomplete="off">'),
     '保存',
     () => {
@@ -1305,7 +1900,6 @@ function storePreset() {
 function listPresets() {
   showDialog(
     '筛选预设',
-    '筛选 / 预设',
     presets
       .map(
         (p, i) =>
@@ -1317,7 +1911,6 @@ function listPresets() {
 function settings() {
   confirmDialog(
     '外观设置',
-    '视图 / 外观',
     `<div class="two">${field(
       '外观主题',
       `<select id="pTheme">${options(
@@ -1328,7 +1921,7 @@ function settings() {
         prefs.dark ? 'dark' : 'light',
       )}</select>`,
     )}${field(
-      '行密度',
+      '界面密度',
       `<select id="pDensity">${options(
         [
           ['normal', '标准'],
@@ -1346,19 +1939,14 @@ function settings() {
       ),
     '应用',
     () => {
-      prefs.dark = $('pTheme').value === 'dark';
-      prefs.compact = $('pDensity').value === 'compact';
-      prefs.size = $('pSize').value;
-      persist('prefs', prefs);
       closeDialog();
-      render();
+      updateAppearance($('pTheme').value === 'dark', $('pDensity').value === 'compact', $('pSize').value);
     },
   );
 }
 function columns() {
   confirmDialog(
     '列与显示格式',
-    '视图 / 日志列',
     field(
       '日志显示',
       `<select id="colMode">${options(
@@ -1472,7 +2060,6 @@ async function restoreView() {
   const view = validatedView(JSON.parse(await file.text()));
   confirmDialog(
     '恢复工作区视图',
-    '文件 / 恢复',
     `<p>选择下列原始日志以恢复其格式、筛选与书签。</p>${view.files.map((f) => `<div class="listrow">${escapeHTML(f.name)} <small>${f.size} 字节</small></div>`).join('')}`,
     '选择原始文件',
     async () => {
@@ -1491,7 +2078,7 @@ async function restoreView() {
         const config = formatOptions(view.config);
         await api('format', { ...config, session: doc.session, format: view.format });
         const filtered = await api('filter', { session: doc.session, rules: view.rules, level: view.level });
-        for (const id of view.marks) await api('bookmark', { session: doc.session, id, on: true });
+        await writeBookmarks(doc.session, view.marks, true);
         doc.matched = filtered.matched;
         doc.draft = structuredClone(view.rules);
         doc.applied = view.rules;
@@ -1519,7 +2106,7 @@ async function restoreView() {
         colors = view.colors;
       if (view.prefs && typeof view.prefs === 'object') {
         const v = view.prefs;
-        for (const key of ['dark', 'compact', 'time', 'pid', 'tag', 'raw', 'allCols']) {
+        for (const key of ['dark', 'compact', 'wrap', 'time', 'pid', 'tag', 'raw', 'allCols']) {
           if (typeof v[key] === 'boolean') prefs[key] = v[key];
         }
         if (['11', '12', '13', '14', '16'].includes(v.size)) prefs.size = v.size;
@@ -1534,7 +2121,6 @@ async function restoreView() {
 function legacyDialog(doc) {
   confirmDialog(
     '导入 LogNote 筛选式',
-    '筛选 / 简式',
     field('旧版正文表达式', '<input type="text" class="expr" id="legacy" value="timeout|-ignore">') +
       '<p class="hint">竖线连接备选表达式。减号前缀排除，数字色号可生成着色规则。</p>',
     '替换字段条件',
@@ -1570,6 +2156,30 @@ function hideMenu() {
     b.setAttribute('aria-expanded', 'false');
   });
 }
+const globalCommands = new Set([
+  'open',
+  'restoreView',
+  'recent',
+  'settings',
+  'columns',
+  'colors',
+  'newColor',
+  'help',
+  'capture',
+  'command',
+  'followfile',
+  'triggers',
+  'commands',
+]);
+function enabled(cmd) {
+  if (!current) return globalCommands.has(cmd);
+  if (['copy', 'bookmark', 'detail'].includes(cmd)) return !!current.selection[lastPane];
+  const live = !current.files.every((f) => f.id);
+  if (['captureStatus', 'stop'].includes(cmd)) return live;
+  if (['append', 'reload', 'saveView'].includes(cmd)) return !live;
+  if (['both', 'filtered', 'full', 'swapPanes', 'rotate'].includes(cmd)) return !detached || detached.closed;
+  return true;
+}
 function showMenu(name, anchor, items = menus[name], point = null) {
   const was = menuName;
   hideMenu();
@@ -1581,7 +2191,7 @@ function showMenu(name, anchor, items = menus[name], point = null) {
   el.innerHTML = items
     .map(
       ([label, cmd, g, k]) =>
-        `<button role="menuitem" class="menuitem" data-do="${cmd}">${icon(g)}${escapeHTML(label)}<kbd>${keyFor(k)}</kbd></button>`,
+        `<button role="menuitem" class="menuitem" data-do="${cmd}" ${enabled(cmd) ? '' : 'disabled'}>${icon(g)}${escapeHTML(label)}<kbd>${keyFor(k)}</kbd></button>`,
     )
     .join('');
   el.hidden = false;
@@ -1592,7 +2202,7 @@ function showMenu(name, anchor, items = menus[name], point = null) {
     anchor.classList.add('open');
     anchor.setAttribute('aria-expanded', 'true');
   }
-  el.querySelector('button')?.focus();
+  el.querySelector('button:enabled')?.focus();
 }
 const captureCommands = new Set([
   'capture',
@@ -1634,20 +2244,12 @@ async function command(name) {
       break;
     case 'recent': {
       const native = nativePicker ? (await api('nativeRecent')).files || [] : [];
-      const entries = recent
-        .map((f, j) => [f.name, 'reopen:' + j])
-        .concat(
-          native
-            .filter((f) => !recent.some((r) => r.nativeId === f.nativeId))
-            .map((f) => [f.path || f.name, 'nativeRecent:' + f.nativeId]),
-        );
       showDialog(
-        '最近来源',
-        '文件 / 最近文件',
-        entries
+        '最近打开',
+        recentEntries(native)
           .map(
-            ([label, cmd]) =>
-              `<div class="listrow"><strong>${escapeHTML(label)}</strong>${button('打开', cmd)}</div>`,
+            ([label, cmd, path]) =>
+              `<div class="listrow"><strong>${escapeHTML(path || label)}</strong>${button('打开', cmd)}</div>`,
           )
           .join('') || '<p class="hint">还没有打开过文件。</p>',
       );
@@ -1679,7 +2281,7 @@ async function command(name) {
       break;
     }
     case 'tab':
-      if (documents[i]) activate(documents[i]);
+      if (documents[i] && documents[i] !== current) activate(documents[i]);
       break;
     case 'saveView':
       saveView(requireSource());
@@ -1693,6 +2295,7 @@ async function command(name) {
     case 'addFilter':
     case 'filter': {
       const doc = requireSource();
+      if (mode === 'full') setMode('both');
       if (cmd === 'addFilter' || !doc.draft.length) {
         doc.draft.push(blankRule());
         renderRules();
@@ -1715,7 +2318,7 @@ async function command(name) {
         r = doc.draft[i],
         key = cmd === 'regexFlag' ? 'regex' : 'caseOn';
       r[key] = !r[key];
-      renderRules();
+      $('extraConditions').querySelector(`[data-do="${name}"]`).setAttribute('aria-pressed', r[key]);
       editRule(doc);
       break;
     }
@@ -1765,7 +2368,7 @@ async function command(name) {
     case 'full':
     case 'both':
     case 'filtered':
-      setMode(cmd);
+      if (cmd !== mode) setMode(cmd);
       break;
     case 'selectionTool':
       toggleSelectionTool();
@@ -1781,11 +2384,21 @@ async function command(name) {
       setMode('both');
       break;
     case 'rotate':
-      horizontal = !horizontal;
+      sideBySide[windowSize()] = !sideBySide[windowSize()];
       setMode('both');
       break;
     case 'columns':
       columns();
+      break;
+    case 'wrap':
+      updateAppearance(prefs.dark, prefs.compact, prefs.size, !prefs.wrap);
+      renderStatus();
+      break;
+    case 'compact':
+      updateAppearance(prefs.dark, !prefs.compact, prefs.size);
+      break;
+    case 'theme':
+      updateAppearance(!prefs.dark, prefs.compact, prefs.size);
       break;
     case 'settings':
       settings();
@@ -1797,7 +2410,8 @@ async function command(name) {
       await importRecent(requireSource());
       break;
     case 'find':
-      findDialog(requireSource());
+      if (finding()) $('findQ').select();
+      else openFind(requireSource());
       break;
     case 'next':
     case 'prev':
@@ -1809,26 +2423,35 @@ async function command(name) {
     case 'onlyBooks': {
       const doc = requireSource();
       doc.onlyBooks = !doc.onlyBooks;
-      doc.scroll.filtered = 0;
+      resetFilteredSelection(doc);
+      renderStatus();
       if (mode === 'full') setMode('both');
-      else renderPanes();
+      else refreshResults(doc);
+      break;
+    }
+    case 'firstRow':
+    case 'lastRow': {
+      const doc = requireSource();
+      const pane = panelViews.find((p) => p.kind === lastPane);
+      if (pane?.count) await locate(doc, lastPane, cmd === 'firstRow' ? 0 : pane.count - 1);
       break;
     }
     case 'jump': {
       const doc = requireSource();
       confirmDialog(
         '跳转到原行',
-        '编辑 / 导航',
         field(
           '原行号（从 0 开始）',
           `<input id="goNum" type="number" min="0" max="${doc.total - 1}" value="${doc.selection.full?.id ?? 0}">`,
         ),
         '定位',
         async () => {
-          const v = $('goNum').value;
-          if (!v.trim()) throw Error('填写原行号');
-          await locate(doc, 'full', Number(v));
+          const input = $('goNum');
+          if (!input.value.trim()) throw Error('填写原行号');
+          await locate(doc, 'full', Number(input.value));
+          if (!$('dlg').open || $('goNum') !== input) return;
           closeDialog();
+          panelViews.find((p) => p.kind === 'full')?.scroller.focus({ preventScroll: true });
         },
       );
       break;
@@ -1889,7 +2512,7 @@ async function command(name) {
     case 'ctxFind': {
       const doc = requireSource();
       doc.find = { pattern: contextText, scope: lastPane, regex: false, caseOn: false, after: null };
-      findDialog(doc);
+      openFind(doc);
       break;
     }
     case 'ctxRemove': {
@@ -1913,13 +2536,16 @@ async function command(name) {
     case 'help':
       showDialog(
         '菜单与快捷键',
-        '帮助 / 命令索引',
+        '<div class="helpMenu"><b>选行</b><div>拖动连续选择，Shift 扩选，' +
+          (/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl') +
+          ' 点选增减。双击查看原文。</div></div>' +
         Object.entries(menus)
           .map(
             ([k, items]) =>
               `<div class="helpMenu"><b>${k}</b><div>${items.map(([n, , , shortcut]) => escapeHTML(n) + (shortcut ? ` <kbd>${keyFor(shortcut)}</kbd>` : '')).join('　')}</div></div>`,
           )
-          .join(''),
+          .join('') +
+          '<p class="hint">Logbat ' + document.querySelector('meta[name=application-version]').content + '</p>',
       );
       break;
   }
@@ -1937,11 +2563,6 @@ document.addEventListener('click', (event) => {
     dispatch(b.dataset.do);
     return;
   }
-  const tr = event.target.closest('tr[data-idx]');
-  if (tr) {
-    selectRow(tr, event.ctrlKey || event.metaKey, event.shiftKey);
-    if (!window.getSelection()?.toString()) tr.focus({ preventScroll: true });
-  }
   if (!event.target.closest('#pop')) hideMenu();
 });
 document.addEventListener('dblclick', (e) => {
@@ -1953,11 +2574,15 @@ document.addEventListener('contextmenu', (e) => {
   if (!tr) return;
   e.preventDefault();
   const scope = tr.dataset.pane;
-  if (!current.selections[scope].has(Number(tr.dataset.idx))) selectRow(tr);
+  const pane = panelViews.find((p) => p.kind === scope);
+  const raw = pane.cache.get(Number(tr.dataset.idx));
+  const pos = Number(tr.dataset.pos);
+  if (!current.selections[scope].has(pos)) {
+    current.selections[scope].extend(pos, pos);
+    showSelection(pane, raw, pos);
+  }
   lastPane = scope;
-  const span = window.getSelection()?.toString(),
-    raw = panelViews.find((p) => p.kind === scope)?.cache.get(Number(tr.dataset.idx));
-  contextText = span || raw?.msg || '';
+  contextText = raw?.msg || raw?.raw || '';
 
   showMenu(
     '行操作',
@@ -1966,11 +2591,11 @@ document.addEventListener('contextmenu', (e) => {
       ['查看原文', 'detail', 'FileText'],
       ['切换书签', 'bookmark', 'Bookmark'],
       ['复制选中行', 'copy', 'Copy'],
-      ['用所选文本包含筛选', 'ctxInclude', 'ListFilter'],
-      ['用所选文本排除筛选', 'ctxExclude', 'ListMinus'],
-      ['查找所选文本', 'ctxFind', 'Search'],
-      ['移除相同文本条件', 'ctxRemove', 'Eraser'],
-      ['为所选文本着色…', 'ctxColor', 'Palette'],
+      ['包含此文本', 'ctxInclude', 'ListFilter'],
+      ['排除此文本', 'ctxExclude', 'ListMinus'],
+      ['查找此文本', 'ctxFind', 'Search'],
+      ['移除此条件', 'ctxRemove', 'Eraser'],
+      ['文本着色…', 'ctxColor', 'Palette'],
     ],
     { x: e.clientX, y: e.clientY },
   );
@@ -1984,6 +2609,7 @@ function updateFilterControl(el) {
   editRule(current);
 }
 document.addEventListener('input', (e) => {
+  if (finding() && e.target.closest('#dlg')) $('dlgError')?.remove();
   if (e.target.matches('input.expr[data-filter]') && !e.isComposing) updateFilterControl(e.target);
 });
 document.addEventListener('compositionend', (e) => updateFilterControl(e.target));
@@ -2001,8 +2627,10 @@ document.addEventListener('change', (e) => {
     if (!liveApply && current) {
       clearTimeout(current.timer);
       current.filterVersion++;
+      publishFilter(current);
     }
     renderRules();
+    renderStatus();
     if (liveApply && current?.dirty) dispatch('apply');
   }
   if (el.id === 'quickLevel' && current) {
@@ -2015,30 +2643,10 @@ document.addEventListener('change', (e) => {
     renderPanes();
   }
 });
-document.addEventListener('selectionchange', () => {
-  if (!current) return;
-  const sel = window.getSelection();
-  if (!sel?.isCollapsed && sel.anchorNode?.parentElement?.closest('tr[data-pane]')) {
-    current.copiedSpan = sel.toString();
-    const tr = sel.anchorNode.parentElement.closest('tr[data-pane]');
-    const range = captureTextRange(tr.parentElement);
-    if (range) current.textRanges = { [tr.dataset.pane]: range };
-    if (!current.files.every((f) => f.id)) {
-      current.follow = false;
-      renderStatus();
-    }
-  }
-});
-document.addEventListener('pointerdown', (e) => {
-  if (current && e.target.closest('tr[data-pane]')) {
-    current.copiedSpan = '';
-    current.textRanges = {};
-  }
-});
 document.addEventListener(
   'wheel',
   (e) => {
-    if (current && e.deltaY < 0 && e.target.closest('[data-scroll]')) {
+    if (current?.follow && e.deltaY < 0 && e.target.closest('[data-scroll]')) {
       current.follow = false;
       renderStatus();
     }
@@ -2046,9 +2654,18 @@ document.addEventListener(
   { passive: true },
 );
 document.addEventListener('dragover', (e) => {
-  if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+  if (!e.dataTransfer?.types.includes('Files')) return;
+  e.preventDefault();
+  const hint = $('dropHint');
+  const label = e.shiftKey && current ? '追加到当前日志' : '打开日志文件';
+  if (hint.textContent !== label) hint.textContent = label;
+  hint.hidden = false;
+});
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) $('dropHint').hidden = true;
 });
 document.addEventListener('drop', (e) => {
+  $('dropHint').hidden = true;
   const files = [...e.dataTransfer.files];
   if (!files.length) return;
   e.preventDefault();
@@ -2058,7 +2675,7 @@ document.addEventListener('drop', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   if (menuName) {
-    const items = [...$('pop').querySelectorAll('button')],
+    const items = [...$('pop').querySelectorAll('button:enabled')],
       i = items.indexOf(document.activeElement);
     if (e.key === 'Escape') {
       const b = document.querySelector(`[data-menu="${menuName}"]`);
@@ -2080,7 +2697,19 @@ document.addEventListener('keydown', (e) => {
       return;
     }
   }
-  if ($('dlg').open) {
+  if (finding()) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeDialog();
+      panelViews.find((p) => p.kind === lastPane)?.scroller.focus({ preventScroll: true });
+      return;
+    }
+    if (e.key === 'F3' || e.key === 'F4' || (e.key === 'Enter' && e.target.id === 'findQ')) {
+      e.preventDefault();
+      dispatch(e.key === 'F3' || e.shiftKey ? 'prev' : 'submit');
+      return;
+    }
+  } else if ($('dlg').open) {
     if (e.key === 'Enter' && e.target.tagName === 'INPUT' && modalAction) {
       e.preventDefault();
       dispatch('submit');
@@ -2104,13 +2733,17 @@ document.addEventListener('keydown', (e) => {
         o: 'open',
         w: 'closeFile',
         g: 'jump',
+        t: 'triggers',
+        pageup: 'firstRow',
+        pagedown: 'lastRow',
+        '`': 'filter',
         b: 'bookmark',
         f: e.shiftKey ? 'filter' : 'find',
         s: e.shiftKey ? 'export' : '',
       }[k];
     if (c) {
       e.preventDefault();
-      dispatch(c);
+      if (enabled(c)) dispatch(c);
     }
     return;
   }
@@ -2133,6 +2766,9 @@ document.addEventListener('keydown', (e) => {
     dispatch(e.key === 'F4' ? 'next' : 'prev');
     return;
   }
+  handleRowKey(e);
+});
+function handleRowKey(e) {
   const pane = e.target.closest('[data-scroll]');
   if (!pane || !current) return;
   if (e.key === 'Enter') {
@@ -2142,10 +2778,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     const scope = pane.dataset.scroll;
-    const position = Math.max(0, (current.selection[scope]?.pos ?? -1) + (e.key === 'ArrowDown' ? 1 : -1));
-    locate(current, scope, position).catch((err) => notify(err.message));
+    const view = panelViews.find((p) => p.kind === scope);
+    if (!view?.count) return;
+    const next = (current.selection[scope]?.pos ?? -1) + (e.key === 'ArrowDown' ? 1 : -1);
+    const position = Math.max(0, Math.min(view.count - 1, next));
+    locate(current, scope, position, e.shiftKey).catch((err) => notify(err.message));
   }
-});
+}
 window.logbatClient = {
   api,
   notify,
@@ -2155,6 +2794,19 @@ window.logbatClient = {
   icon,
   escapeHTML,
   activeSession: () => current?.session ?? null,
+  renderStatus,
+  captureFormat(session, format) {
+    const doc = documents.find((d) => d.session === session);
+    if (!doc || doc.closed || doc.format === format) return;
+    doc.format = format;
+    doc.formatConfig = {};
+    resetFilteredSelection(doc);
+    if (doc === current) {
+      renderPanes();
+      renderStatus();
+      refreshSelectionContext();
+    }
+  },
   refreshProcesses(session) {
     if (current?.session === session) for (const p of panelViews) p.requestPage(true);
   },
@@ -2177,25 +2829,18 @@ window.logbatClient = {
     if (doc === current) {
       for (const p of panelViews) {
         const oldCount = p.count,
-          first = p.scroller.scrollTop / p.pitch;
-        const n =
-          p.kind === 'full'
-            ? total
-            : doc.onlyBooks
-              ? doc.bookmarks.size
-              : doc.bookmarks.size
-                ? null
-                : matched;
+          first = p.positionAt(p.scroller.scrollTop);
+        // Appending rows does not change which existing bookmarks lie outside
+        // the filter. The next page confirms the merged count.
+        const n = p.kind === 'full' ? total : doc.onlyBooks ? doc.bookmarks.size : matched + (p.extraBookmarks || 0);
         const history = !doc.follow && p.records?.length && p.renderedStart + p.records.length < oldCount;
-        if (n !== null) {
-          p.count = n;
-          p.root.querySelector('.count').textContent = n.toLocaleString();
-        }
-        if (doc.follow && n !== null) {
+        p.count = n;
+        p.root.querySelector('.count').textContent = n.toLocaleString();
+        if (doc.follow) {
           p.body.insertAdjacentHTML('beforeend', p.spacer(Math.max(0, n - oldCount) * p.pitch));
           p.navigate(Math.max(0, n - 1));
-        } else if (history && n !== null) {
-          p.scroller.scrollTop = first * p.pitch;
+        } else if (history) {
+          p.scroller.scrollTop = p.pixelAt(first);
           p.positionSpacers();
         } else p.requestPage(true);
       }
@@ -2209,22 +2854,27 @@ async function start() {
     Object.assign(savedSettings, response.values);
     if (response.diagnostic) notify(response.diagnostic);
     nativePicker = response.nativePicker === true;
+    // System WebViews forward popup links to an external browser, which has
+    // no reference to the current document or session.
+    if (nativePicker) menus.视图 = menus.视图.filter(([, cmd]) => cmd !== 'detachFull');
     if (Array.isArray(savedSettings.presets)) presets = savedSettings.presets;
     if (Array.isArray(savedSettings.colors)) colors = savedSettings.colors;
     if (savedSettings.prefs) Object.assign(prefs, savedSettings.prefs);
+    window.logbatCapture?.showCommands(savedSettings.commands);
   } catch (e) {
     notify(e.message);
   }
   renderTop();
-  render();
+  applyAppearance();
   try {
     const pending = await api('startupFiles');
     if (pending.files?.length) await openSource(pending.files);
   } catch (e) {
     notify(e.message);
   }
+  if (!current) render();
 }
-start();
+window.addEventListener('DOMContentLoaded', start, { once: true });
 
 const BYTE_WINDOW = 32768;
 function decodeHex(hex) {
@@ -2240,7 +2890,6 @@ async function rawWindow(doc, row, offset, limit = BYTE_WINDOW) {
 function longDetails(doc, row) {
   showDialog(
     `原行 ${row.id}`,
-    '编辑 / 原文详情',
     `<div class="hint">${escapeHTML(doc.name)} · ${row.byteLength.toLocaleString()} 字节</div>
     <div class="btnrow">${button('行首', 'lineStart')}${button('上一段', 'linePrev')}${button('下一段', 'lineNext')}${button('行尾', 'lineEnd')}</div>
     <div class="two">${field('字节位置', '<input type="number" id="lineByte" min="0" value="0">')}${field('查找原文', '<input type="text" id="lineText" placeholder="文字">')}</div>
@@ -2387,7 +3036,6 @@ async function importRecent(doc) {
   const entries = result.entries;
   confirmDialog(
     '导入最近文件设置',
-    '文件 / LogNote 1.2',
     field(
       '原始记录（完整路径）',
       `<select id="recentEntry">${options(
@@ -2410,6 +3058,7 @@ async function importRecent(doc) {
       doc.total = data.total;
       doc.matched = data.matched;
       doc.onlyBooks = false;
+      resetFilteredSelection(doc);
       doc.dirty = false;
       doc.error = '';
       if (entry.search)
@@ -2434,8 +3083,7 @@ async function importRecent(doc) {
       render();
       showDialog(
         '导入结果',
-        '文件 / LogNote 1.2',
-        `<div class="summary"><b>已恢复 ${Number(data.loaded)} 个书签</b><p class="hint">未恢复记录：${escapeHTML(JSON.stringify(data.unresolved || []))}</p><p class="hint">未导入设置：${escapeHTML((data.omitted || []).join('、') || '无')}</p></div>`,
+        `<div class="summary"><b>已恢复 ${Number(data.loaded)} 个书签</b><p class="hint">未恢复记录：${data.unresolved?.length || 0} 条</p><p class="hint">未导入设置：${escapeHTML((data.omitted || []).join('、') || '无')}</p></div>`,
       );
     },
   );
@@ -2518,7 +3166,6 @@ function formatDialog(doc) {
   const sampleInput = field('试解析内容', `<textarea id="fmtInput" rows="2" class="expr"></textarea>`);
   confirmDialog(
     '日志解析格式',
-    '工具 / 格式',
     fmtSelect +
       inputs +
       sampleInput +
@@ -2533,9 +3180,12 @@ function formatDialog(doc) {
       doc.format = format;
       doc.formatConfig = config;
       doc.matched = response.matched;
+      resetFilteredSelection(doc);
       await rememberView(doc);
       closeDialog();
       renderPanes();
+      renderStatus();
+      refreshSelectionContext();
     },
   );
   const sample = $('fmtInput');
@@ -2627,7 +3277,7 @@ async function reloadSource(doc) {
   let files;
   if (doc.files.every((f) => f.nativeId)) {
     files = [];
-    for (const f of doc.files) files.push((await api('nativeReopen', { nativeId: f.nativeId })).file);
+    for (const f of doc.files) files.push((await api('nativeReopen', { fileId: f.id })).file);
   } else {
     const selected = await readLocalFiles('', true);
     if (!selected.length) return;
@@ -2641,23 +3291,34 @@ async function reloadSource(doc) {
       replacement = newDocument(files, result);
     try {
       const newKey = await viewKey(files);
-      if (newKey === doc.key) await reviveView(replacement);
-      else {
-        await api('format', { session: replacement.session, format: doc.format, ...doc.formatConfig });
-        const filtered = await api('filter', {
-          session: replacement.session,
-          rules: doc.applied,
-          level: doc.appliedLevel,
-        });
+      // Another tab may have saved different settings for this exact file.
+      // Reload this tab's view, carrying row references only for identical bytes.
+      await api('format', { session: replacement.session, format: doc.format, ...doc.formatConfig });
+      const filtered = await api('filter', {
+        session: replacement.session,
+        rules: doc.applied,
+        level: doc.appliedLevel,
+      });
+      Object.assign(replacement, {
+        key: newKey,
+        matched: filtered.matched,
+        draft: structuredClone(doc.applied),
+        applied: structuredClone(doc.applied),
+        format: doc.format,
+        formatConfig: doc.formatConfig,
+        appliedLevel: doc.appliedLevel,
+        level: doc.appliedLevel,
+      });
+      if (newKey && newKey === doc.key) {
+        await writeBookmarks(replacement.session, [...doc.bookmarks], true);
         Object.assign(replacement, {
-          key: newKey,
-          matched: filtered.matched,
-          draft: structuredClone(doc.applied),
-          applied: structuredClone(doc.applied),
-          format: doc.format,
-          formatConfig: doc.formatConfig,
-          appliedLevel: doc.appliedLevel,
-          level: doc.appliedLevel,
+          bookmarks: doc.bookmarks,
+          onlyBooks: doc.onlyBooks,
+          scroll: doc.scroll,
+          selection: doc.selection,
+          selections: doc.selections,
+          lastPane: current === doc ? lastPane : doc.lastPane,
+          find: doc.find,
         });
       }
     } catch (e) {
@@ -2700,11 +3361,6 @@ function toggleDetached() {
       dispatch(b.dataset.do);
       return;
     }
-    const tr = e.target.closest('tr[data-idx]');
-    if (tr) {
-      selectRow(tr, e.metaKey || e.ctrlKey, e.shiftKey);
-      tr.focus({ preventScroll: true });
-    }
   });
   doc.addEventListener('dblclick', (e) => {
     if (e.target.closest('tr[data-idx]')) {
@@ -2717,7 +3373,7 @@ function toggleDetached() {
       if (e.key.toLowerCase() === 'c' && win.getSelection()?.toString()) return;
       e.preventDefault();
       dispatch(e.key.toLowerCase() === 'c' ? 'copy' : 'bookmark');
-    }
+    } else handleRowKey(e);
   });
   win.addEventListener(
     'pagehide',
@@ -2729,6 +3385,7 @@ function toggleDetached() {
       window.focus();
       renderTabs();
       renderPanes();
+      renderStatus();
       panelViews.find((p) => p.kind === 'full')?.scroller.focus({ preventScroll: true });
     },
     { once: true },
@@ -2743,6 +3400,7 @@ function toggleDetached() {
   mode = 'both';
   renderTabs();
   renderPanes();
+  renderStatus();
 }
 
 function toggleSelectionTool() {
@@ -2802,41 +3460,4 @@ async function refreshSelectionContext() {
   } catch (e) {
     if (serial === contextSerial) box.textContent = e.message;
   }
-}
-
-// Virtual pages recycle table rows. Map the endpoints to original rows before a
-// repaint so scrolling or incoming log records do not clear a live text selection.
-function captureTextRange(body) {
-  const owner = body.ownerDocument,
-    selection = owner.getSelection();
-  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
-  function endpoint(node, offset) {
-    const el = node.nodeType === 1 ? node : node.parentElement,
-      cell = el?.closest('td');
-    if (!cell || !body.contains(cell) || !cell.parentElement.dataset.idx) return null;
-    const range = owner.createRange();
-    range.selectNodeContents(cell);
-    range.setEnd(node, offset);
-    return { row: cell.parentElement.dataset.idx, column: cell.cellIndex, offset: range.toString().length };
-  }
-  const from = endpoint(selection.anchorNode, selection.anchorOffset),
-    to = endpoint(selection.focusNode, selection.focusOffset);
-  if (!from || !to) return null;
-  function resolve(point, newBody) {
-    const cell = newBody.querySelector('tr[data-idx="' + point.row + '"]')?.cells[point.column];
-    if (!cell) return null;
-    let offset = point.offset;
-    const walker = owner.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      if (offset <= node.length) return [node, offset];
-      offset -= node.length;
-    }
-    return null;
-  }
-  return (newBody) => {
-    const a = resolve(from, newBody),
-      b = resolve(to, newBody);
-    if (a && b) selection.setBaseAndExtent(a[0], a[1], b[0], b[1]);
-  };
 }

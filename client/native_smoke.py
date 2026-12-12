@@ -37,7 +37,13 @@ def exercise_window(webview, report):
         wait_for("""document.querySelectorAll('tr[data-pane=full]').length === 3 &&
             document.querySelector('tr[data-pane=full][data-idx="1"]')
               ?.textContent.includes('网络 timeout')""")
-        window.run_js("document.querySelector('[data-do=addFilter]').click()")
+        window.run_js("document.querySelector('[data-do=wrap]').click()")
+        wait_for("document.body.classList.contains('wrap')")
+        window.run_js("document.querySelector('#compact').click()")
+        wait_for("document.body.classList.contains('compact')")
+        window.run_js("document.querySelector('[data-menu=视图]').click()")
+        wait_for("document.querySelector('#pop [data-do=rotate]') && !document.querySelector('#pop [data-do=detachFull]')")
+        window.run_js("document.querySelector('[data-menu=视图]').click()")
         window.run_js("""(() => {
             const input=document.querySelector('input[data-filter="0:pattern"]');
             input.value='timeout';
@@ -47,7 +53,7 @@ def exercise_window(webview, report):
             document.querySelector('tr[data-pane=filtered]').dataset.idx === '1' &&
             document.querySelector('tr[data-pane=filtered]').textContent.includes('网络 timeout')""")
         report.update(ok=True, engine=window.run_js("navigator.userAgent"),
-                      matched_line=1, raw_count=3)
+                      matched_line=1, raw_count=3, wrap=True, compact=True)
     except Exception as exc:
         report.update(ok=False, error=str(exc))
     finally:

@@ -3,54 +3,167 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Logbat · 日志工作台</title>
+    <meta name="application-version" content="0.1.0-preview.1" />
+    <title>Logbat</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <header class="chrome">
       <div class="identity">
-        <i class="logo"><i></i><i></i><i></i></i><strong>Logbat</strong>
+        <svg viewBox="0 0 40 30" aria-hidden="true">
+          <path fill="currentColor" d="M0 2 15 8l2 6 3 2 3-2 2-6 15-6-8 17-6-1-6 10-6-10-6 1z" />
+          <path fill="#77c9b6" d="m0 2 15 6 5 15L9 12zm40 0L25 8l-5 15 11-11z" />
+          <path fill="currentColor" d="m16 5 4 3 4-3-1 9-3 6-3-6z" />
+        </svg>
+        <strong>Logbat</strong>
       </div>
-      <nav id="menus" aria-label="客户端菜单"></nav>
+      <nav id="menus" aria-label="菜单"></nav>
+      <div class="toolstrip"></div>
+      <button id="compact" class="subtle" data-do="compact" aria-label="紧凑模式" aria-pressed="false" title="紧凑模式">
+        <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 5h18M3 10h18M3 15h18M3 20h18" />
+        </svg>
+        <span>紧凑模式</span>
+      </button>
+      <div id="appearance"></div>
     </header>
     <main class="clientMain">
-      <div class="toolstrip" role="toolbar" aria-label="常用工具"><div id="toolgroups"></div></div>
-      <div class="controlDeck">
-        <div class="quickFilters" id="quickFilters" aria-label="顶部过滤条件"></div>
-        <div id="extraConditions" hidden></div>
-        <div id="quickStatus" role="status" hidden></div>
+      <div class="documentBar" hidden>
+        <div id="sourceTabs" aria-label="已打开日志"></div>
+        <div id="toolgroups" role="toolbar" aria-label="常用工具"></div>
+        <div class="segments" id="modes" role="group" aria-label="窗格布局"></div>
+      </div>
+      <div class="controlDeck" hidden>
+        <div id="extraConditions" aria-label="筛选条件"></div>
+        <div id="quickFilters"></div>
         <div id="savedShelf" aria-label="已存筛选"></div>
       </div>
-      <div class="documentBar">
-        <div id="sourceTabs" aria-label="已打开日志"></div>
-        <div class="segments" id="modes"></div>
-      </div>
-      <div class="content">
-        <div class="readArea"><div class="panels" id="panels"></div></div>
-      </div>
+      <dialog id="dlg" aria-labelledby="dlgTitle">
+        <div class="dlghead">
+          <div>
+            <h2 id="dlgTitle"></h2>
+          </div>
+          <button class="iconbtn" data-do="close" aria-label="关闭窗口">
+            <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+        <div id="dlgBody"></div>
+        <div id="dlgFoot"></div>
+      </dialog>
+      <section id="welcome" hidden>
+        <div class="start">
+          <svg class="landscape" viewBox="0 0 540 230" aria-hidden="true">
+            <defs>
+              <linearGradient id="sky" x2="0" y2="1">
+                <stop stop-color="#a9dcd6" stop-opacity="0" />
+                <stop offset=".74" stop-color="#b6e6db" stop-opacity=".46" />
+                <stop offset="1" stop-color="#f9d99f" stop-opacity=".22" />
+              </linearGradient>
+              <linearGradient id="lake" x2="0" y2="1">
+                <stop stop-color="#76bfb9" stop-opacity=".42" />
+                <stop offset="1" stop-color="#b8e4db" stop-opacity="0" />
+              </linearGradient>
+              <linearGradient id="edge">
+                <stop stop-color="white" stop-opacity="0" />
+                <stop offset=".22" stop-color="white" />
+                <stop offset=".78" stop-color="white" />
+                <stop offset="1" stop-color="white" stop-opacity="0" />
+              </linearGradient>
+              <mask id="mist"><path fill="url(#edge)" d="M0 0h540v230H0z" /></mask>
+              <path id="pine" d="m0 0-3 10 1-1-4 9 2-1-4 9 3-1-5 9h9v4h2v-4h9l-5-9 3 1-4-9 2 1-4-9 1 1z" />
+              <path id="grove" d="m0 0 4-11 2 6 4-13 4 11 2-5 4 12 5-18 3 6 4-14 6 18 3-8 5 16z" />
+            </defs>
+            <g mask="url(#mist)">
+              <path fill="url(#sky)" d="M0 0h540v166H0z" />
+              <circle cx="345" cy="102" r="44" fill="#ffd293" />
+              <g stroke="var(--bg)" stroke-width="4" stroke-linecap="round" opacity=".76">
+                <path d="M360 82h60m-40-7h15m-236 26h42m-59-6h27m144 31h28" />
+              </g>
+              <path
+                fill="#c6e4dc"
+                d="M0 118 102 85l13 7 20-6 75 43 16-6 23 9 23-4 39 12 77-39 23 4 52-37 77 47v55H0z"
+              />
+              <path
+                fill="#9ccfc8"
+                d="m0 139 83-36 54 16 18-3 47 13 33 15 22 2 35-9 35-5 35-15 17-1 92-30 69 15v68H0z"
+              />
+              <path
+                fill="#73b2ae"
+                d="m0 91 63 22 22 3 35 13 32 1 23 12 35 5 24 9 34 6 46-12 10-6 32-3 41-21 25-3 32-15 86-8v76H0z"
+              />
+              <path fill="var(--bg)" opacity=".5" d="M0 168v-14l148-5 72 11 89-7 115-1 116-5v21z" />
+              <path fill="url(#lake)" d="M0 167h540v62H0z" />
+              <g fill="#418582">
+                <use href="#grove" transform="translate(60 158) scale(1.4)" />
+                <use href="#grove" transform="translate(116 164) scale(.9)" />
+                <use href="#grove" transform="translate(153 167) scale(.54)" />
+                <use href="#grove" transform="translate(379 162) scale(.8)" />
+                <use href="#grove" transform="translate(416 156) scale(1.3)" />
+                <path d="m0 122 104 28 33 10 50 6 25 6H0zm540-3-82 25-49 9-31 8-54 6h216z" />
+              </g>
+              <g fill="#235e62">
+                <use href="#pine" transform="translate(69 104) scale(2)" />
+                <use href="#pine" transform="translate(94 131) scale(1.3)" />
+                <use href="#pine" transform="translate(109 146) scale(.9)" />
+                <use href="#pine" transform="translate(430 128) scale(1.2)" />
+                <use href="#pine" transform="translate(450 96) scale(1.85)" />
+                <use href="#pine" transform="translate(478 102) scale(1.7)" />
+                <path d="m0 155 78 12 25 8 24 2 34 9H0zm540-15-78 14-13 11-30 4-24 8h145z" />
+              </g>
+              <path
+                stroke="var(--bg)"
+                opacity=".9"
+                stroke-width="2"
+                d="M112 189h66m10-13h52m-18-6h17m-80 24h82m20-12h28m18 8h66m-41-17h25m12 9h85m-91 19h24m-197 5h29m53 5h28"
+              />
+              <path
+                stroke="#65a9a5"
+                stroke-linecap="round"
+                d="M155 180h24m33 7h26m-5 16h13m89-24h14m-42 19h14m56-5h18"
+              />
+            </g>
+            <path
+              d="M92 68c41-32 102-20 94 5-7 20-39 3-20-7 14-8 22 22 55 20"
+              fill="none"
+              stroke="currentColor"
+              opacity=".58"
+              stroke-dasharray="3 5"
+              stroke-linecap="round"
+            />
+            <g class="flight">
+              <g transform="translate(261 82) rotate(-13)">
+                <path fill="#17505a" d="M-85-40-53 22-29 17 0 52 29 17 53 22 85-40 20-13 0 10-20-13z" />
+                <path fill="#459e99" d="m-85-40 67 22L0 48-47 0zm170 0L18-18 0 48 47 0z" />
+                <path fill="#98d9c6" d="m-85-40 67 22L0 48-30-10zm170 0L18-18 0 48 30-10z" />
+                <path fill="#2a7780" d="m-85-40 38 40-6 22zm170 0L47 0l6 22z" />
+                <path fill="#164952" d="M-16-28 0-14l16-14-5 31L0 34-11 3z" />
+                <path fill="#2b6269" d="M-16-28 0-14v48L-11 3z" />
+              </g>
+            </g>
+            <g fill="currentColor">
+              <path d="M375 27q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10M124 97q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7" />
+              <circle cx="143" cy="29" r="3" fill="#efbc79" />
+              <circle cx="406" cy="52" r="2" />
+            </g>
+          </svg>
+          <h1>将日志文件拖到这里</h1>
+          <div class="launch" id="launch"></div>
+          <div id="recentFiles"></div>
+        </div>
+      </section>
+      <div class="panels" id="panels" hidden></div>
       <aside id="inspect" aria-label="日志工具" hidden></aside>
     </main>
     <footer>
       <div id="footLeft"></div>
+      <div id="quickStatus" role="status" hidden></div>
       <div id="footRight"></div>
     </footer>
+    <div id="dropHint" hidden></div>
     <div id="pop" hidden></div>
-    <dialog id="dlg" aria-labelledby="dlgTitle">
-      <div class="dlghead">
-        <div>
-          <div class="eyebrow" id="dlgPath"></div>
-          <h2 id="dlgTitle"></h2>
-        </div>
-        <button class="iconbtn" data-do="close" aria-label="关闭窗口">
-          <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M18 6 6 18" />
-            <path d="m6 6 12 12" />
-          </svg>
-        </button>
-      </div>
-      <div id="dlgBody"></div>
-      <div id="dlgFoot"></div>
-    </dialog>
     <div id="toast" role="status" hidden></div>
     <input type="file" id="picker" hidden multiple />
     <script src="/icons.js" defer></script>
