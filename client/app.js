@@ -316,6 +316,7 @@ function newDocument(files, backend) {
     dirty: false,
     error: '',
     filterVersion: 0,
+    applyOnActivate: false,
     timer: 0,
     queue: Promise.resolve(),
     closed: false,
@@ -366,6 +367,10 @@ function activate(doc) {
   lastPane = mode === 'both' ? (doc?.lastPane ?? 'filtered') : mode;
   if (finding()) closeDialog();
   render();
+  if (doc?.applyOnActivate) {
+    doc.applyOnActivate = false;
+    dispatch('apply');
+  }
 }
 async function askForFiles(append = false) {
   if (nativePicker) {
@@ -499,13 +504,16 @@ function applyRules(doc) {
     if (version === doc.filterVersion || !liveApply) await publishFilter(doc);
   });
 }
-function editRule(doc) {
+function editRule(doc, immediate = false) {
   doc.dirty = true;
   doc.error = '';
   doc.filterVersion++;
   clearTimeout(doc.timer);
   renderStatus();
-  if (liveApply) doc.timer = setTimeout(() => applyRules(doc).catch((e) => notify(e.message)), 130);
+  if (!liveApply) return;
+  const apply = () => applyRules(doc).catch((e) => notify(e.message));
+  if (immediate) apply();
+  else doc.timer = setTimeout(apply, 130);
 }
 function renderStatus() {
   syncChrome();
@@ -844,6 +852,12 @@ class LogPane {
     this.root.setAttribute('aria-label', title);
     this.root.innerHTML = `<div class="paneHead">${icon(kind === 'full' ? 'AlignLeft' : 'ListFilter')}<strong>${kind === 'full' ? '全文' : title}</strong><span class="count">${this.count.toLocaleString()}</span><small></small>${tools}</div><div class="scroll" data-scroll="${kind}" tabindex="0"><table class="logtable"><colgroup></colgroup><thead></thead><tbody></tbody></table></div>`;
     this.scroller = this.root.querySelector('.scroll');
+    this.scroller.addEventListener('focus', () => {
+      if (this.dead || this.doc !== current || this.kind === lastPane) return;
+      lastPane = this.kind;
+      renderStatus();
+      refreshSelectionContext();
+    });
     this.body = this.root.querySelector('tbody');
     this.table = this.root.querySelector('table');
     this.gutter = Math.max(doc.files.every((f) => f.id) ? 55 : 76, String(doc.total).length * 7 + 29);
@@ -1556,7 +1570,6 @@ function beginSelection(p, event) {
   const scroller = p.scroller;
   const owner = scroller.ownerDocument;
   owner.getSelection()?.removeAllRanges();
-  scroller.focus({ preventScroll: true });
   const selection = p.doc.selections[p.kind];
   const start = Number(tr.dataset.pos);
   const anchor = event.shiftKey ? (selection.anchor ?? start) : start;
@@ -1586,6 +1599,7 @@ function beginSelection(p, event) {
         .catch((err) => notify(err.message));
     }
   } else extend(start);
+  scroller.focus({ preventScroll: true });
 
   let frame = 0;
   function track(e) {
@@ -1810,9 +1824,13 @@ async function exportDialog(doc) {
       notify(`导出完成 · ${reply.bytes.toLocaleString()} 字节`);
     },
   );
+  const scope = $('expScope');
+  let textScope = scope.value;
   $('expFmt').addEventListener('change', () => {
     const source = $('expFmt').value === 'source';
-    $('expScope').disabled = source;
+    if (!scope.disabled) textScope = scope.value;
+    scope.value = source ? 'full' : textScope;
+    scope.disabled = source;
     $('sourceChoice').hidden = !source;
     if (source && !loadSources) {
       const select = $('expSource');
@@ -1828,7 +1846,6 @@ async function exportDialog(doc) {
           dialogError(e.message);
         });
     }
-    if (source) $('expScope').value = 'full';
     $('expInfo').textContent = source
       ? '保留来源的原始编码、换行符和文件末尾。'
       : '按原行顺序导出，每条一行。';
@@ -2864,10 +2881,15 @@ document.addEventListener('change', (e) => {
   }
   if (el.id === 'autoApply') {
     liveApply = el.checked;
-    if (!liveApply && current) {
-      clearTimeout(current.timer);
-      current.filterVersion++;
-      publishFilter(current);
+    // The switch is global, but each tab owns its draft. Resume hidden
+    // drafts on demand so enabling it does not scan every log at once.
+    for (const doc of documents) {
+      doc.applyOnActivate = liveApply && doc !== current && doc.dirty && !doc.error;
+      if (!liveApply && doc.dirty) {
+        clearTimeout(doc.timer);
+        doc.filterVersion++;
+        publishFilter(doc);
+      }
     }
     renderRules();
     renderStatus();
@@ -2875,7 +2897,7 @@ document.addEventListener('change', (e) => {
   }
   if (el.id === 'quickLevel' && current) {
     current.level = el.value;
-    editRule(current);
+    editRule(current, true);
   }
   if (el.dataset.colorEnabled !== undefined) {
     colors[Number(el.dataset.colorEnabled)].on = el.checked;
