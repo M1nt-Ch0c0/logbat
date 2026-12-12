@@ -295,6 +295,7 @@ async function upload(file) {
   return { id: data.file, name: file.name, size: data.size, sha256: data.sha256 };
 }
 function newDocument(files, backend) {
+  const live = !files.every((f) => f.id);
   return {
     session: backend.session,
     files,
@@ -307,8 +308,8 @@ function newDocument(files, backend) {
     matched: backend.matched,
     counts: {},
     selections: { full: new RowSelection(), filtered: new RowSelection() },
-    follow: !files.every((f) => f.id),
-    unseen: 0,
+    follow: { full: live, filtered: live },
+    unseen: { full: 0, filtered: 0 },
     format: 'threadtime',
     onlyBooks: false,
     bookmarks: new Set(),
@@ -327,7 +328,7 @@ function newDocument(files, backend) {
 function updateTotal(doc, total) {
   if (!doc.files.every((f) => f.id)) {
     total = Math.max(total, doc.total);
-    if (!doc.follow) doc.unseen += total - doc.total;
+    if (!doc.follow.full) doc.unseen.full += total - doc.total;
   }
   doc.total = total;
   return total;
@@ -444,6 +445,7 @@ async function closeSource(doc) {
 // A filtered range is indexed by its visible position, not by the source ID.
 // Invalidate both the range and its active row when that mapping changes.
 function resetFilteredSelection(doc, resetScroll = true) {
+  doc.unseen.filtered = 0;
   doc.selection.filtered = null;
   doc.selections.filtered.clear();
   if (doc.find?.scope === 'filtered') doc.find = { ...doc.find, after: null };
@@ -543,14 +545,17 @@ function renderStatus() {
   }
   if (live) {
     const follow = $('footRight').querySelector('[data-do=follow]');
-    const label = current.follow
+    const paused = panelViews.filter((pane) => !pane.following);
+    const mixed = paused.length === 1 && panelViews.length === 2;
+    const scope = paused.length === 1 ? paused[0].kind : 'full';
+    const prefix = mixed ? (scope === 'full' ? '全文 · ' : '筛选 · ') : '';
+    const added = current.unseen[scope];
+    const label = !paused.length
       ? '跟随最新'
-      : current.unseen
-        ? '查看新增 ' + current.unseen.toLocaleString() + ' 行'
-        : '回到末尾';
+      : prefix + (added ? '查看新增 ' + added.toLocaleString() + ' 行' : '回到末尾');
     if (follow.lastChild.textContent !== label) follow.lastChild.textContent = label;
-    follow.setAttribute('aria-pressed', String(current.follow));
-    follow.title = current.follow ? '暂停跟随' : '跳到末尾并跟随最新日志';
+    follow.setAttribute('aria-pressed', String(!paused.length));
+    follow.title = mixed ? prefix + '恢复跟随' : paused.length ? '跳到末尾并跟随最新日志' : '暂停跟随';
   }
   const locate = document.querySelector('.paneHead [data-do=locate]');
   if (locate) locate.disabled = !current?.selection.filtered;
@@ -614,6 +619,7 @@ function renderRules() {
     .map(
       (r, i) =>
         `<div class="conditionRow" role="group" aria-label="条件 ${i + 1}">
+      ${i ? '<span class="joinRule" title="同时满足所有启用的条件">且</span>' : ''}
       <input type="checkbox" title="启用条件" aria-label="启用条件 ${i + 1}" data-filter="${i}:on" ${r.on ? 'checked' : ''}>
       <div class="expression">
         <select aria-label="字段" data-filter="${i}:field">${options(fieldOptions, r.field)}</select>
@@ -624,7 +630,7 @@ function renderRules() {
           ],
           r.exclude ? 'yes' : 'no',
         )}</select>
-        <input type="text" class="expr" data-filter="${i}:pattern" aria-label="匹配内容" spellcheck="false" placeholder="输入筛选内容" value="${escapeHTML(r.pattern)}">
+        <input type="text" class="expr" data-filter="${i}:pattern" aria-label="匹配内容" spellcheck="false" placeholder="筛选内容" value="${escapeHTML(r.pattern)}">
         <button class="tbtn" data-do="caseFlag:${i}" aria-pressed="${r.caseOn}" title="区分大小写">Aa</button>
         <button class="tbtn" data-do="regexFlag:${i}" aria-pressed="${r.regex}" title="正则表达式">.*</button>
         ${rules.length > 1 ? iconButton('删除条件', 'removeRule:' + i, 'X') : ''}
@@ -857,15 +863,21 @@ class LogPane {
       );
     });
     this.setColumns(rowColumns());
+    this.scroller.addEventListener('wheel', (event) => {
+      if (this.following && event.deltaY < 0 && this.scroller.scrollTop > 0) {
+        this.doc.follow[this.kind] = false;
+        renderStatus();
+      }
+    }, { passive: true });
     this.scroller.addEventListener('scroll', () => {
       // Dragging the native scrollbar or pressing Page Up bypasses wheel.
       const sc = this.scroller;
       if (
-        this.doc.follow &&
+        this.following &&
         sc.scrollTop < this.pinnedTop - 1 &&
         sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1
       ) {
-        this.doc.follow = false;
+        this.doc.follow[this.kind] = false;
         renderStatus();
       }
       if (!this.raf)
@@ -881,7 +893,7 @@ class LogPane {
       this.updateGrips();
       if (prefs.wrap && this.records?.length && this.measuredWidth !== this.scroller.clientWidth)
         this.positionSpacers();
-      if (this.doc.follow) this.pinTail();
+      if (this.following) this.pinTail();
       this.requestPage();
     });
   }
@@ -943,7 +955,7 @@ class LogPane {
       this.measuredWidth = null;
       this.positionSpacers(this.scroller.scrollTop, anchor);
     }
-    if (this.doc.follow) this.pinTail();
+    if (this.following) this.pinTail();
     this.updateGrips();
     if (save) persist('prefs', prefs);
   }
@@ -985,7 +997,7 @@ class LogPane {
     for (const text of this.body.querySelectorAll('.lineText'))
       width = Math.max(width, text.offsetWidth + 14);
     // Keep a stable range when following alternating long and short messages.
-    if (this.doc.follow) width = Math.max(width, this.messageWidth || 0);
+    if (this.following) width = Math.max(width, this.messageWidth || 0);
     if (width === this.messageWidth) return;
     this.messageWidth = width;
     this.table.style.setProperty('--message-width', width + 'px');
@@ -999,6 +1011,9 @@ class LogPane {
     )
       return;
     this.setColumns(fields);
+  }
+  get following() {
+    return this.doc.follow[this.kind];
   }
   get physicalHeight() {
     return Math.min(MAX_SCROLL_HEIGHT, this.count * rowHeight());
@@ -1069,14 +1084,14 @@ class LogPane {
       else this.positionSpacers(this.anchorTop(anchor));
     } else if (this.loading) this.body.innerHTML = this.spacer(this.physicalHeight);
     this.scroller.scrollTop = this.anchorTop(anchor);
-    if (this.doc.follow) this.pinTail();
+    if (this.following) this.pinTail();
     this.doc.scroll[this.kind] = this.firstVisible();
     this.requestPage();
   }
   anchorTop({ first, selected, atEnd }) {
     const h = this.viewportHeight;
     const end = Math.max(0, (this.layout ? this.pixelAt(this.count) : this.physicalHeight) - h);
-    if (this.doc.follow || (atEnd && selected == null)) return end;
+    if (this.following || (atEnd && selected == null)) return end;
     let top = this.pixelAt(first);
     if (selected != null) {
       const bottom = this.layout
@@ -1110,7 +1125,7 @@ class LogPane {
       } else this.setSpacers(this.renderedStart * this.pitch, remaining * this.pitch);
       return;
     }
-    if (this.doc.follow && this.renderedStart + this.records.length === this.count) {
+    if (this.following && this.renderedStart + this.records.length === this.count) {
       // The mounted rows are full-height even when the rest of the file is
       // compressed into MAX_SCROLL_HEIGHT. Keep all spare space above them.
       const top = Math.max(0, this.physicalHeight - this.records.length * rowHeight());
@@ -1148,7 +1163,7 @@ class LogPane {
   }
   mount(initialPages) {
     this.body.innerHTML = this.spacer(this.physicalHeight);
-    this.scroller.scrollTop = this.doc.follow
+    this.scroller.scrollTop = this.following
       ? this.physicalHeight
       : this.pixelAt(this.doc.scroll[this.kind]);
     this.resize.observe(this.scroller);
@@ -1168,7 +1183,7 @@ class LogPane {
   }
   async requestPage(force = false, initialPages) {
     if (this.dead) return;
-    const tail = this.doc.follow;
+    const tail = this.following;
     const visible = Math.ceil(this.scroller.clientHeight / rowHeight());
     // Near the end a compressed spacer can fit more records than the viewport.
     // Include the final page when the scrollbar reaches the bottom.
@@ -1245,7 +1260,7 @@ class LogPane {
           ? await new Promise((resolve) => this.painter.submit(items, paints, resolve))
           : null;
       if (this.dead) return;
-      if (tail !== doc.follow || (!tail && this.forceNext)) {
+      if (tail !== this.following || (!tail && this.forceNext)) {
         this.start = -1;
         this.tailPage = false;
         this.pending = true;
@@ -1378,7 +1393,7 @@ class LogPane {
     const shift = previous ? start - previous.start : -1;
     const overlap = previous ? previous.html.length - shift : 0;
     if (
-      this.doc.follow &&
+      this.following &&
       shift >= 0 &&
       overlap > 0 &&
       overlap <= html.length &&
@@ -1391,7 +1406,7 @@ class LogPane {
     } else {
       this.body.innerHTML = this.spacer(top) + html.join('') + this.spacer(bottom);
     }
-    this.lastDraw = this.doc.follow ? { start, html } : null;
+    this.lastDraw = this.following ? { start, html } : null;
     this.measureMessage();
   }
 }
@@ -1529,7 +1544,7 @@ async function selectedText(doc, kind) {
 function showSelection(p, row, pos, dragging = false) {
   lastPane = p.kind;
   p.doc.selection[p.kind] = row ? { ...row, pos } : null;
-  p.doc.follow = false;
+  p.doc.follow[p.kind] = false;
   syncSelection(p);
   renderStatus();
   if (!dragging) refreshSelectionContext();
@@ -1629,7 +1644,7 @@ async function locate(doc, scope, offset, extend = false) {
     (await api('page', { session: doc.session, scope: visibleScope, start: offset, limit: 1 })).rows[0];
   if (current !== doc || selection.ranges !== snapshot) return;
   if (!row) throw Error('原行已超出当前范围');
-  doc.follow = false;
+  doc.follow[scope] = false;
   doc.selection[scope] = { ...row, pos: offset };
   selection.extend(extend ? (selection.anchor ?? offset) : offset, offset);
   lastPane = scope;
@@ -2684,10 +2699,13 @@ async function command(name) {
     }
     case 'follow': {
       const doc = requireSource();
-      doc.follow = !doc.follow;
-      if (doc.follow) {
-        doc.unseen = 0;
-        for (const p of panelViews) {
+      // Resume only the panes the reader paused. Do not touch a live sibling.
+      const resume = panelViews.some((p) => !p.following);
+      for (const p of panelViews) {
+        if (p.following === resume) continue;
+        doc.follow[p.kind] = resume;
+        if (resume) {
+          doc.unseen[p.kind] = 0;
           p.aim = null;
           p.requestPage(true);
         }
@@ -2865,16 +2883,6 @@ document.addEventListener('change', (e) => {
     renderPanes();
   }
 });
-document.addEventListener(
-  'wheel',
-  (e) => {
-    if (current?.follow && e.deltaY < 0 && e.target.closest('[data-scroll]')) {
-      current.follow = false;
-      renderStatus();
-    }
-  },
-  { passive: true },
-);
 document.addEventListener('dragover', (e) => {
   if (!e.dataTransfer?.types.includes('Files')) return;
   e.preventDefault();
@@ -3027,7 +3035,8 @@ window.logbatClient = {
   escapeHTML,
   activeSession: () => current?.session ?? null,
   following: (session) =>
-    current?.session === session && current.follow && !document.hidden && panelViews.every((p) => !p.loading),
+    current?.session === session && !document.hidden &&
+    panelViews.some((p) => p.following) && panelViews.every((p) => !p.following || !p.loading),
   renderStatus,
   captureFormat(session, format) {
     const doc = documents.find((d) => d.session === session);
@@ -3057,6 +3066,8 @@ window.logbatClient = {
     const doc = documents.find((d) => d.session === session);
     if (!doc || doc.closed) return;
     total = updateTotal(doc, total);
+    if (!doc.follow.filtered && !doc.onlyBooks)
+      doc.unseen.filtered += Math.max(0, matched - doc.matched);
     doc.matched = matched;
     if (doc === current) {
       for (const p of panelViews) {
@@ -3068,7 +3079,7 @@ window.logbatClient = {
             p.body.querySelector('.empty').textContent = doc.onlyBooks ? '还没有书签' : '没有匹配行';
           continue;
         }
-        if (doc.follow) {
+        if (p.following) {
           p.requestPage(true);
         } else if (p.records?.length && n > p.count) {
           // Rebase the same logical first row before the compressed scrollbar
@@ -3345,7 +3356,7 @@ function formatDialog(doc) {
         messageAt: 2,
         levels: { NOTICE: 'I', ALERT: 'E' },
       };
-  const fmtSelect = field('输入格式', `<select id="parseType">${options(formats, doc.format)}</select>`);
+  const fmtSelect = `<label class="parseType">输入格式<select id="parseType">${options(formats, doc.format)}</select></label>`;
   const profiles = prefs.formatProfiles || [];
   const labels = [['', '当前配置'], ...profiles.map((record, i) => [String(i), record.name])];
   const inputs = `<div id="customFormat">${field('已存格式', `<select id="fmtProfiles">${options(labels, '')}</select>`)}${field('格式名称', '<input id="fmtName" type="text" placeholder="新格式名称">')}<div class="btnrow">${button('保存或更新格式', 'fmtSave')}${button('删除所选格式', 'fmtDelete')}</div><label class="togline"><input id="fmtDelimiterRegex" type="checkbox" ${conf.delimiterRegex ? 'checked' : ''}>正则分隔符</label>${field('分隔符', `<input type="text" class="expr" id="fmtDelimiter" value="${escapeHTML(conf.delimiter)}">`)}${field('列名称（逗号分隔）', `<input type="text" id="fmtColumns" value="${escapeHTML(conf.columns.join(','))}">`)}
@@ -3402,15 +3413,15 @@ function formatDialog(doc) {
     }
     return { format, config };
   }
-  const sampleInput = field('试解析内容', `<textarea id="fmtInput" rows="2" class="expr"></textarea>`);
+  const sampleInput = field('日志样本', '<textarea id="fmtInput" rows="4" wrap="off" spellcheck="false" class="expr"></textarea>');
   confirmDialog(
     '日志解析格式',
     fmtSelect +
       inputs +
       sampleInput +
-      button('预览字段', 'formatPreview') +
-      '<div id="fmtSample" class="hint"></div>',
-    '应用到当前来源',
+      '<div class="sampleHeading">解析预览' + button('刷新预览', 'formatPreview', 'Table2', 'subtle') + '</div>' +
+      '<div id="fmtSample" aria-live="polite" tabindex="0"></div>',
+    '应用',
     async () => {
       const { format, config } = readConfig();
       const response = await queueChange(doc, () =>
@@ -3428,33 +3439,69 @@ function formatDialog(doc) {
     },
   );
   const sample = $('fmtInput');
-  api('page', { session: doc.session, scope: 'full', start: 0, limit: 2 })
+  const output = $('fmtSample');
+  let revision = 0;
+  let initialSample = null;
+  async function preview() {
+    const request = ++revision;
+    const active = () => output.isConnected && request === revision;
+    let temporary = null;
+    try {
+      if (!sample.value) {
+        output.textContent = '暂无样本';
+        return;
+      }
+      const { format, config } = readConfig();
+      // Built-in formats can preview the source directly, without a second upload.
+      if (sample.value !== initialSample) {
+        const f = await upload(new File([sample.value], 'preview.log'));
+        if (!active()) return;
+        temporary = (await openBackend([f])).session;
+      }
+      if (!active()) return;
+      const page = await api('previewFormat', {
+        session: temporary ?? doc.session, format, ...config, limit: temporary ? 6 : 3,
+      });
+      if (!active()) return;
+      const message = config.messageAt ?? page.columns.length - 1;
+      const header = page.columns.map((name) => `<th>${escapeHTML(name)}</th>`).join('');
+      const rows = page.rows.map((row) => {
+        const cells = row.columns.map((v, i) =>
+          `<td${i === message ? ' class="messageSample"' : ''}>${escapeHTML(v)}</td>`,
+        );
+        return `<tr>${cells.join('')}</tr>`;
+      });
+      output.innerHTML = rows.length
+        ? `<table class="formatSample"><thead><tr>${header}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+        : '暂无样本';
+      output.scrollLeft = output.scrollTop = 0;
+    } catch (err) {
+      if (active()) output.textContent = err.message;
+    } finally {
+      if (temporary) await api('close', { session: temporary });
+    }
+  }
+  api('page', { session: doc.session, scope: 'full', start: 0, limit: 3 })
     .then((data) => {
-      if (sample.isConnected && !sample.value) sample.value = data.rows.map((r) => r.raw).join('\n');
+      if (!sample.isConnected || sample.value || revision) return;
+      sample.value = data.rows.map((r) => r.raw).join('\n');
+      initialSample = sample.value;
+      return preview();
     })
     .catch((e) => {
       if (sample.isConnected) dialogError(e.message);
     });
-  $('dlgBody').querySelector('[data-do=formatPreview]').onclick = async (e) => {
+  $('dlgBody').querySelector('[data-do=formatPreview]').onclick = (e) => {
     e.stopPropagation();
-    const output = $('fmtSample');
-    let session = null;
-    try {
-      const { format, config } = readConfig();
-      const f = await upload(new File([sample.value], 'preview.log'));
-      const result = await openBackend([f]);
-      session = result.session;
-      const page = await api('previewFormat', { session, format, ...config, limit: 6 });
-      if (output.isConnected) {
-        output.innerHTML = page.rows.length
-          ? `<table class="formatSample"><thead><tr>${page.columns.map((name) => `<th>${escapeHTML(name)}</th>`).join('')}</tr></thead><tbody>${page.rows.map((row) => `<tr>${row.columns.map((v) => `<td>${escapeHTML(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
-          : '样本为空';
-      }
-    } catch (err) {
-      if (output.isConnected) output.textContent = err.message;
-    } finally {
-      if (session) await api('close', { session });
-    }
+    preview().catch((err) => notify(err.message));
+  };
+  function invalidate() {
+    ++revision;
+    output.textContent = '已修改，刷新预览';
+  }
+  sample.oninput = invalidate;
+  $('customFormat').oninput = (e) => {
+    if (!['fmtName', 'fmtProfiles'].includes(e.target.id)) invalidate();
   };
   const chooser = $('fmtProfiles');
   chooser.onchange = () => {
@@ -3474,6 +3521,7 @@ function formatDialog(doc) {
     $('fmtMap').value = Object.entries(config.levels || {})
       .map(([name, lv]) => name + '=' + lv)
       .join('\n');
+    preview().catch((err) => notify(err.message));
   };
   function syncProfiles(index) {
     prefs.formatProfiles = profiles;
@@ -3492,7 +3540,7 @@ function formatDialog(doc) {
       if (index < 0) index = profiles.length;
       profiles[index] = { name, config };
       syncProfiles(String(index));
-      $('fmtSample').textContent = '格式已保存';
+      notify('格式已保存');
     } catch (err) {
       dialogError(err.message);
     }
@@ -3507,7 +3555,10 @@ function formatDialog(doc) {
   function showFields() {
     $('customFormat').hidden = $('parseType').value !== 'custom';
   }
-  $('parseType').onchange = showFields;
+  $('parseType').onchange = () => {
+    showFields();
+    if (initialSample !== null || sample.value) preview().catch((err) => notify(err.message));
+  };
   showFields();
 }
 

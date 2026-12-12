@@ -218,6 +218,15 @@ def empty_then_open(w):
 
 def format_roundtrip(w):
     w.load();require(w.row(5,'full').locator('td').last.text_content(),'broken row')
+    w.menu('工具','format')
+    w.p.locator('#fmtSample tbody td').first.wait_for()
+    sample='11-06 00:26:53.329  1159  1159 I libpq_sec: '+('x'*400)
+    w.p.locator('#fmtInput').fill(sample)
+    w.act('formatPreview')
+    w.p.locator('#fmtSample tbody td').first.wait_for()
+    require(w.p.locator('#fmtSample tbody td').all_text_contents()[:4],['11-06','00:26:53.329','1159','1159'])
+    require(w.p.locator('#fmtSample').evaluate('''box=>[...box.querySelectorAll('th, td:not(:last-child)')].every(c=>c.scrollWidth<=c.clientWidth && getComputedStyle(c).whiteSpace!=='normal')'''),True)
+    w.p.keyboard.press('Escape')
     w.menu('视图','columns');w.p.locator('#colMode').select_option('raw');w.act('submit')
     expected=(w.data/'six.log').read_bytes().splitlines()[0].decode()
     w.p.wait_for_function("txt=>document.querySelector('tr[data-pane=full][data-idx=\"0\"] td:last-child')?.textContent===txt",arg=expected)
@@ -455,7 +464,13 @@ def live_history(w):
 
 def filter_enable(w):
     w.load();w.condition('timeout');w.condition('Net',index=1,field='tag');w.ids([0])
+    require(w.p.locator('.joinRule').inner_text(),'且')
     w.p.locator('[data-filter="1:on"]').uncheck();w.ids([0,1])
+    w.p.wait_for_function("""()=>{
+        const row=document.querySelectorAll('.conditionRow')[1];
+        return getComputedStyle(row.querySelector('.expression')).opacity<1 &&
+          getComputedStyle(row.querySelector('.expr')).textDecorationLine==='none';
+    }""")
     w.p.locator('[data-filter="1:on"]').check();w.ids([0])
     w.p.locator('[data-filter="0:on"]').uncheck();w.ids([0,3])
     w.p.locator('[data-filter="0:on"]').check();w.ids([0])
@@ -935,12 +950,33 @@ def capture_review(w):
     w.act('wrap')
     append(330,440)
     at_tail(439)
+    # Only the pane being read should pause, even with a filter and a bookmark.
+    for pane,other,first in [('filtered','full',440),('full','filtered',550)]:
+        sc=w.p.locator(f'[data-scroll={pane}]')
+        if pane=='filtered':
+            sc.hover()
+            w.p.mouse.wheel(0,-1600)
+        else:
+            w.row(first-3,pane).click()
+        follow=w.p.locator('[data-do=follow][aria-pressed=false]')
+        follow.wait_for()
+        if pane=='filtered':
+            w.p.wait_for_function("()=>{const s=document.querySelector('[data-scroll=filtered]');return s.scrollTop+s.clientHeight<s.scrollHeight-1000}")
+        anchor=sc.evaluate('el=>el.scrollTop')
+        append(first,first+110)
+        w.row(first+109,other).wait_for(timeout=8000)
+        w.p.wait_for_function("()=>document.querySelector('[data-do=follow]').textContent.includes('110')")
+        require(follow.inner_text().split(' · ')[0],'筛选' if pane=='filtered' else '全文')
+        require(sc.evaluate('el=>el.scrollTop'),anchor)
+        require(w.row(first+109,pane).count(),0)
+        w.act('follow')
+        at_tail(first+109)
     w.menu('采集','stop')
     restart=w.p.locator('[data-capture=restart]')
     restart.wait_for()
     require(restart.text_content(),'从头重新读取')
     w.p.locator('[data-capture=dismiss]').click()
-    return {'backgroundTail':219,'withBookmarkTail':329,'wrappedTail':439}
+    return {'backgroundTail':219,'withBookmarkTail':329,'wrappedTail':439,'independentTail':659}
 
 
 def selection_review(w):

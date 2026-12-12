@@ -282,7 +282,10 @@ footer > div,
   gap: 3px;
 }
 #appearance {
-  margin-left: 10px;
+  margin-left: 12px;
+  padding-left: 12px;
+  gap: 6px;
+  border-left: 1px solid var(--line);
 }
 #appearance .ic,
 #toolgroups .ic {
@@ -476,23 +479,38 @@ footer > div,
   border-bottom: 1px solid var(--line);
 }
 #extraConditions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   max-height: max(40px, 23vh);
   overflow: auto;
   scrollbar-width: thin;
 }
 .conditionRow {
-  gap: 9px;
-  padding-right: 39px;
+  flex: 1 1 390px;
+  max-width: 530px;
+  min-width: 0;
+  gap: 8px;
   position: relative;
 }
-.conditionRow + .conditionRow {
-  margin-top: 7px;
+.conditionRow:only-child {
+  max-width: 620px;
+}
+.joinRule {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12px;
+  padding: 0 3px;
 }
 .conditionRow > .iconbtn {
-  position: absolute;
-  right: 0;
   background: var(--soft);
   border: 1px solid var(--line);
+  color: var(--accent);
+}
+.conditionRow > .iconbtn:hover {
+  border-color: var(--accent);
+  background: var(--pale);
 }
 .expression {
   flex: 1;
@@ -540,9 +558,17 @@ footer > div,
   width: 26px;
   height: 25px;
 }
-.conditionRow :not(:checked) + .expression .expr {
-  text-decoration: line-through;
-  color: var(--mut);
+.conditionRow > input:not(:checked) + .expression {
+  opacity: .48;
+  background: var(--soft);
+}
+.conditionRow > input:not(:checked) + .expression:is(:hover, :focus-within) {
+  opacity: .84;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .expression {
+    transition: opacity 140ms, background-color 140ms, border-color 120ms;
+  }
 }
 #quickFilters {
   height: 35px;
@@ -1151,16 +1177,119 @@ h2 {
   box-shadow: var(--shadow);
   padding: 8px 15px;
 }
+#dlg:has(#fmtInput) {
+  width: min(840px, 94vw);
+}
+#dlg:has(#fmtInput) .dlghead {
+  border-bottom: 1px solid var(--hair);
+  padding-bottom: 10px;
+}
+.parseType,
+.sampleHeading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-weight: 550;
+  margin: 12px 0;
+}
+.parseType select {
+  width: min(270px, 72%);
+  font-weight: 400;
+  padding-block: 5px;
+}
+#customFormat:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+  border-block: 1px solid var(--line);
+  padding-block: 6px;
+}
+#customFormat .field {
+  margin: 5px 0;
+}
+#customFormat .togline {
+  justify-self: end;
+}
+#customFormat .settingsGrid {
+  align-items: center;
+}
+#dlgBody .field:has(#fmtInput) > span,
+.sampleHeading {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  margin-bottom: 7px;
+}
+#fmtInput {
+  display: block;
+  min-height: 76px;
+  max-height: 36vh;
+  padding: 10px 12px;
+  font: 12px/1.75 var(--mono);
+  white-space: pre;
+  overflow: auto;
+  overflow-wrap: normal;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.sampleHeading {
+  justify-content: space-between;
+}
+.sampleHeading .subtle {
+  color: var(--accent);
+  padding: 4px 7px;
+  font-size: 12px;
+  font-weight: 500;
+}
+#fmtSample {
+  overflow: auto;
+  max-height: 29vh;
+  min-height: 82px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#fmtSample:not(:has(table)) {
+  color: var(--mut);
+  padding: 14px;
+}
 .formatSample {
-  width: 100%;
-  border-collapse: collapse;
+  min-width: 100%;
+  border-spacing: 0;
+  font: 12px/1.6 var(--mono);
+  white-space: pre;
+  overflow-wrap: normal;
 }
 .formatSample td,
 .formatSample th {
-  padding: 3px 5px;
+  padding: 7px 11px;
   text-align: left;
-  overflow-wrap: anywhere;
+}
+.formatSample th {
+  position: sticky;
+  top: 0;
+  background: var(--soft);
+  color: var(--mut);
+  font: 600 12px var(--sans);
+  white-space: nowrap;
   border-bottom: 1px solid var(--line);
+}
+.formatSample td.messageSample {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 260px;
+}
+.formatSample tr + tr td {
+  border-top: 1px solid var(--hair);
+}
+.formatSample tr:hover td {
+  background: var(--pale);
+}
+@media (max-width: 690px) {
+  #customFormat:not([hidden]) {
+    display: block;
+  }
 }
 .detachedWindow #fullRoot {
   flex: 1;
@@ -1256,8 +1385,8 @@ h2 {
 .compact .expression {
   height: 28px;
 }
-.compact .conditionRow + .conditionRow {
-  margin-top: 4px;
+.compact #extraConditions {
+  row-gap: 4px;
 }
 .compact .conditionRow .iconbtn,
 .compact #quickFilters .iconbtn,
@@ -1397,7 +1526,6 @@ h2 {
   }
   .conditionRow {
     gap: 4px;
-    padding-right: 32px;
   }
   .expression select:not([multiple]) {
     width: 58px;
@@ -1451,12 +1579,32 @@ h2 {
 }
 /* AppKit owns the macOS title bar, menu and toolbar. */
 body[data-desktop='mac'] .chrome,
-body[data-desktop='windows'] .identity {
+body[data-desktop='windows'] .identity strong {
   display: none;
 }
+body[data-desktop='windows'] .identity {
+  margin: 0 10px 0 6px;
+}
+body[data-desktop='windows'] .identity svg {
+  width: 24px;
+}
+.chrome, body[data-desktop='windows'] .chrome {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--pale) 64%, var(--chrome)), var(--chrome) 60%);
+}
+body[data-desktop] .documentBar {
+  background: linear-gradient(105deg, color-mix(in srgb, var(--pale) 38%, var(--chrome)), var(--chrome) 55%);
+}
+body[data-desktop] #toolgroups {
+  gap: 6px;
+  margin-right: 7px;
+}
+body[data-desktop] #toolgroups .ic, #appearance .ic {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.7;
+}
 body[data-desktop='windows'] .chrome {
-  background: var(--chrome);
-  height: 34px;
+  height: 36px;
   padding-inline: 6px;
 }
 body[data-desktop='windows'] #menus button {

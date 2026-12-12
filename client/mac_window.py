@@ -17,14 +17,41 @@ LOCALIZATION = {"cocoa.menu." + k: v for k, v in {
 
 ACTIONS = {
     "open": ("打开日志", "folder"),
-    "recent": ("最近打开", "clock"),
+    "recent": ("最近打开", "clock.arrow.circlepath"),
     "capture": ("设备采集", "iphone"),
-    "compact": ("紧凑模式", "text.alignleft"),
+    "compact": ("紧凑模式", "arrow.up.and.down.text.horizontal"),
     "theme": ("深色模式", "moon"),
     "settings": ("外观设置", "slider.horizontal.3"),
 }
 SPACE = ns.NSToolbarFlexibleSpaceItemIdentifier
-ORDER = ["open", "recent", "capture", SPACE, "compact", "theme", "settings"]
+GAP = ns.NSToolbarSpaceItemIdentifier
+ORDER = ["brand", GAP, "open", "recent", "capture", SPACE, "compact", "theme", "settings"]
+
+
+def tint(dark, accent=False):
+    if accent:
+        rgb = (0.48, 0.83, 0.75) if dark else (0.10, 0.47, 0.43)
+    else:
+        rgb = (0.72, 0.79, 0.82) if dark else (0.28, 0.37, 0.41)
+    return ns.NSColor.colorWithSRGBRed_green_blue_alpha_(*rgb, 1)
+
+
+def fixed_size(view, width, height):
+    view.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
+    view.heightAnchor().constraintEqualToConstant_(height).setActive_(True)
+
+
+def brand_view():
+    view = ns.NSView.alloc().initWithFrame_(ns.NSMakeRect(0, 0, 98, 28))
+    fixed_size(view, 98, 28)
+    mark = ns.NSImageView.alloc().initWithFrame_(ns.NSMakeRect(0, 0, 28, 28))
+    mark.setImage_(ns.NSApplication.sharedApplication().applicationIconImage())
+    view.addSubview_(mark)
+    name = ns.NSTextField.labelWithString_("Logbat")
+    name.setFont_(ns.NSFont.systemFontOfSize_weight_(14, ns.NSFontWeightSemibold))
+    name.setFrame_(ns.NSMakeRect(31, 5, 64, 19))
+    view.addSubview_(name)
+    return view
 
 
 # Use AppKit's selector metadata. Explicit protocol conformance compares
@@ -37,9 +64,25 @@ class ToolbarDelegate(ns.NSObject):
         return ORDER
 
     def toolbar_itemForItemIdentifier_willBeInsertedIntoToolbar_(self, toolbar, key, inserted):
-        if key not in ACTIONS:
+        if key not in ACTIONS and key != "brand":
             return None
         item = ns.NSToolbarItem.alloc().initWithItemIdentifier_(key)
+        if key == "brand":
+            item.setView_(brand_view())
+            item.setLabel_("Logbat")
+            return item
+        # A custom AppKit button gives every symbol the same optical size
+        # and hit target, even in unified compact toolbars.
+        button = ns.NSButton.alloc().initWithFrame_(ns.NSMakeRect(0, 0, 34, 28))
+        fixed_size(button, 34, 28)
+        button.setIdentifier_(key)
+        button.setTitle_("")
+        button.setBezelStyle_(ns.NSBezelStyleTexturedRounded)
+        button.setShowsBorderOnlyWhileMouseInside_(True)
+        button.setImagePosition_(ns.NSImageOnly)
+        button.setTarget_(self)
+        button.setAction_("performCommand:")
+        item.setView_(button)
         item.setTarget_(self)
         item.setAction_("performCommand:")
         item.setAutovalidates_(False)
@@ -51,17 +94,35 @@ class ToolbarDelegate(ns.NSObject):
     def set_icon(self, item, label, symbol):
         item.setLabel_(label)
         item.setToolTip_(label)
+        button = item.view()
+        button.setToolTip_(label)
+        button.setAccessibilityLabel_(label)
+        button.setContentTintColor_(tint(self.dark, item.itemIdentifier() == "open" or
+                                          (item.itemIdentifier() == "compact" and self.compact)))
+        image = None
         if hasattr(ns.NSImage, "imageWithSystemSymbolName_accessibilityDescription_"):
-            image = ns.NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, label)
-            if image:
-                item.setImage_(image)
+            get_symbol = ns.NSImage.imageWithSystemSymbolName_accessibilityDescription_
+            image = get_symbol(symbol, label) or get_symbol(ACTIONS[item.itemIdentifier()][1], label)
+            if image is None:
+                image = get_symbol("text.alignleft", label)
+        if image:
+            config = ns.NSImageSymbolConfiguration.configurationWithPointSize_weight_(14, ns.NSFontWeightMedium)
+            button.setImage_(image.imageWithSymbolConfiguration_(config))
+        else:
+            button.setImagePosition_(ns.NSNoImage)
+            button.setTitle_(label[:2])
 
     def validateMenuItem_(self, item):
         return item.representedObject() not in self.disabled
 
     @objc.IBAction
     def performCommand_(self, sender):
-        key = sender.itemIdentifier() if isinstance(sender, ns.NSToolbarItem) else sender.representedObject()
+        if isinstance(sender, ns.NSButton):
+            key = sender.identifier()
+        elif isinstance(sender, ns.NSToolbarItem):
+            key = sender.itemIdentifier()
+        else:
+            key = sender.representedObject()
         run_command(self.host, str(key))
 
 
@@ -77,9 +138,13 @@ class MacWindow:
         delegate.host = self.window
         delegate.items = {}
         delegate.disabled = set()
+        delegate.dark = bool(self.prefs.get("dark"))
+        delegate.compact = bool(self.prefs.get("compact"))
         bar = ns.NSToolbar.alloc().initWithIdentifier_("Logbat")
         bar.setDelegate_(delegate)
         bar.setDisplayMode_(ns.NSToolbarDisplayModeIconOnly)
+        win.setTitleVisibility_(ns.NSWindowTitleHidden)
+        win.setTitlebarAppearsTransparent_(True)
         win.setToolbar_(bar)
         if hasattr(win, "setToolbarStyle_"):
             win.setToolbarStyle_(ns.NSWindowToolbarStyleUnifiedCompact)
@@ -139,13 +204,17 @@ class MacWindow:
         win = self.window.native
         win.setAppearance_(ns.NSAppearance.appearanceNamed_(name))
         win.setTitle_(state.get("title") or "Logbat")
-        for key, label, symbol in [
-            ("theme", "浅色模式" if dark else "深色模式", "sun.max" if dark else "moon"),
-            ("compact", "标准模式" if state.get("compact") else "紧凑模式",
-             "text.justify" if state.get("compact") else "text.alignleft"),
-        ]:
-            if key in self.delegate.items:
-                self.delegate.set_icon(self.delegate.items[key], label, symbol)
-        for item in self.delegate.items.values():
+        rgb = (0.09, 0.14, 0.16) if dark else (0.93, 0.97, 0.96)
+        win.setBackgroundColor_(ns.NSColor.colorWithSRGBRed_green_blue_alpha_(*rgb, 1))
+        self.delegate.dark = dark
+        self.delegate.compact = bool(state.get("compact"))
+        for key, item in self.delegate.items.items():
+            label, symbol = ACTIONS[key]
+            if key == "theme" and dark:
+                label, symbol = "浅色模式", "sun.max"
+            if key == "compact" and self.delegate.compact:
+                label, symbol = "标准模式", "text.justify"
+            self.delegate.set_icon(item, label, symbol)
             item.setEnabled_(not state.get("modal"))
+            item.view().setEnabled_(not state.get("modal"))
         self.delegate.disabled = set(state.get("disabled", []))

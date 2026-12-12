@@ -23,8 +23,8 @@ def exercise_tail(window, wait_for, report):
         window.run_js("document.querySelector('#livePath').value=" + json.dumps(str(source)) +
                       ";document.querySelector('[data-capture=start]').click()")
         wait_for("!!document.querySelector('[data-do=follow]')")
-        window.run_js("""window.checkTail = (last) => {
-            const sc = document.querySelector('[data-scroll=full]');
+        window.run_js("""window.checkTail = (last, pane='full') => {
+            const sc = document.querySelector('[data-scroll='+pane+']');
             const row = sc.querySelector('tr[data-idx="'+last+'"]');
             const first = sc.querySelector('tr[data-pos]');
             return !!row && Math.abs(sc.scrollHeight-sc.scrollTop-sc.clientHeight) <= 2 &&
@@ -49,6 +49,18 @@ def exercise_tail(window, wait_for, report):
             out.write(b"01-02 10:00:00.000  101  11 I Net   : end\n"*60)
         wait_for("window.checkTail(455826)")
         report["tailRows"] = 455827
+        wait_for("window.checkTail(455826, 'filtered')")
+        window.run_js("document.querySelector('[data-scroll=filtered]').scrollTop -= 5000")
+        wait_for("document.querySelector('[data-do=follow]').textContent.startsWith('筛选')")
+        with source.open("ab") as out:
+            out.write(b"01-02 10:00:00.000  101  11 I Net   : more\n"*170)
+        wait_for("window.checkTail(455996)")
+        wait_for("document.querySelector('[data-do=follow]').textContent.includes('170')")
+        if window.run_js("window.checkTail(455996, 'filtered') ? 'moved' : 'paused'") != "paused":
+            raise RuntimeError("Filtered pane unexpectedly resumed")
+        window.run_js("document.querySelector('[data-do=follow]').click()")
+        wait_for("window.checkTail(455996, 'filtered') && window.checkTail(455996)")
+        report["independentTail"] = 455997
         window.run_js("window.logbatClient.nativeCommand('stop')")
         wait_for("!!document.querySelector('[data-capture=restart]')")
         window.run_js("document.querySelector('[data-capture=dismiss]').click()")
@@ -99,7 +111,11 @@ def exercise_window(webview, report):
                 app = AppKit.NSApplication.sharedApplication()
                 report["toolbar"] = [str(i.itemIdentifier()) for i in toolbar.items()]
                 report["menus"] = app.mainMenu().numberOfItems()
-                app.sendAction_to_from_(item.action(), item.target(), item)
+                buttons = [i.view() for i in toolbar.items() if i.itemIdentifier() in
+                           ("open", "recent", "capture", "compact", "theme", "settings")]
+                report["buttonWidths"] = [b.frame().size.width for b in buttons]
+                report["symbols"] = sum(b.image() is not None for b in buttons)
+                item.view().performClick_(None)
 
             AppHelper.callAfter(check_toolbar)
         else:
@@ -108,6 +124,8 @@ def exercise_window(webview, report):
             window.run_js("document.querySelector('#compact').click()")
         wait_for("document.body.classList.contains('compact')")
         if sys.platform == "darwin":
+            if len(report["buttonWidths"]) != 6 or min(report["buttonWidths"]) < 32 or report["symbols"] != 6:
+                raise RuntimeError("Missing or compressed toolbar controls")
             if report["menus"] < 9:
                 raise RuntimeError("Missing native menus")
         else:
