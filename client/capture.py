@@ -1,14 +1,36 @@
 """Host-side Android discovery and recording lifecycle for the local client."""
+import os
 import re
+import sys
 import subprocess
 from pathlib import Path
 
 
+def bundled_adb():
+    if not getattr(sys, "frozen", False):
+        return None
+    name = "adb.exe" if os.name == "nt" else "adb"
+    return Path(__file__).resolve().parent / "platform-tools" / name
+
+
+def resolve_adb(preference):
+    if preference and preference != "adb":
+        return preference
+    # Never silently run a different adb from PATH in a packaged client.
+    executable = bundled_adb()
+    if executable is None:
+        return "adb"
+    if not executable.is_file():
+        raise ValueError("内置 ADB 缺失，请重新安装或选择其他 ADB。")
+    return str(executable)
+
+
 def adb(*args, program="adb"):
     try:
-        result = subprocess.run([program, *args], capture_output=True, timeout=12)
+        result = subprocess.run([program, *args], capture_output=True, timeout=12,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except FileNotFoundError:
-        raise ValueError("找不到 adb，请将 Android platform-tools 加入 PATH") from None
+        raise ValueError("找不到 ADB，请检查高级设置中的路径。") from None
     except subprocess.TimeoutExpired:
         raise ValueError("设备响应超时") from None
     if result.returncode:

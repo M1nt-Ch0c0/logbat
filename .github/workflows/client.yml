@@ -29,6 +29,12 @@ jobs:
           if-no-files-found: error
           path: dist/Logbat-${{ runner.os }}.zip
       - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: Logbat-DMG
+          if-no-files-found: error
+          path: dist/Logbat.dmg
+      - uses: actions/upload-artifact@v4
         if: always() && hashFiles('native-smoke.json') != ''
         with:
           name: WebView-smoke-${{ runner.os }}

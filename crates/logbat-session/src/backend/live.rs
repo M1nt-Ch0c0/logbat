@@ -538,12 +538,16 @@ impl Backend {
     ) -> Result<SourceHandle> {
         self.shared().current(id)?;
         let (directory, mut recorder) = output.map(Recorder::create).transpose()?.unzip();
-        let mut child = Command::new(program)
-            .args(args)
+        let mut command = Command::new(program);
+        command.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .group_spawn()
+            .stderr(Stdio::null());
+        let mut group = command.group();
+        #[cfg(windows)]
+        group.creation_flags(0x0800_0000); // CREATE_NO_WINDOW for desktop capture helpers.
+        let mut child = group
+            .spawn()
             .map_err(|e| Error::io(program, e))?;
         let stdout = child.inner().stdout.take().expect("piped stdout");
         let registered = self.source_for_run(id, program, old);

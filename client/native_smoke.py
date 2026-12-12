@@ -39,11 +39,32 @@ def exercise_window(webview, report):
               ?.textContent.includes('网络 timeout')""")
         window.run_js("document.querySelector('[data-do=wrap]').click()")
         wait_for("document.body.classList.contains('wrap')")
-        window.run_js("document.querySelector('#compact').click()")
+        if sys.platform == "darwin":
+            from PyObjCTools import AppHelper
+            import AppKit
+            wait_for("document.body.dataset.desktop === 'mac' && !document.querySelector('.chrome').offsetHeight")
+
+            def check_toolbar():
+                toolbar = window.native.toolbar()
+                item = next(i for i in toolbar.items() if i.itemIdentifier() == "compact")
+                app = AppKit.NSApplication.sharedApplication()
+                report["toolbar"] = [str(i.itemIdentifier()) for i in toolbar.items()]
+                report["menus"] = app.mainMenu().numberOfItems()
+                app.sendAction_to_from_(item.action(), item.target(), item)
+
+            AppHelper.callAfter(check_toolbar)
+        else:
+            if os.name == "nt":
+                wait_for("document.body.dataset.desktop === 'windows'")
+            window.run_js("document.querySelector('#compact').click()")
         wait_for("document.body.classList.contains('compact')")
-        window.run_js("document.querySelector('[data-menu=视图]').click()")
-        wait_for("document.querySelector('#pop [data-do=rotate]') && !document.querySelector('#pop [data-do=detachFull]')")
-        window.run_js("document.querySelector('[data-menu=视图]').click()")
+        if sys.platform == "darwin":
+            if report["menus"] < 9:
+                raise RuntimeError("Missing native menus")
+        else:
+            window.run_js("document.querySelector('[data-menu=视图]').click()")
+            wait_for("document.querySelector('#pop [data-do=rotate]') && !document.querySelector('#pop [data-do=detachFull]')")
+            window.run_js("document.querySelector('[data-menu=视图]').click()")
         window.run_js("""(() => {
             const input=document.querySelector('input[data-filter="0:pattern"]');
             input.value='timeout';
@@ -52,6 +73,18 @@ def exercise_window(webview, report):
         wait_for("""document.querySelectorAll('tr[data-pane=filtered]').length === 1 &&
             document.querySelector('tr[data-pane=filtered]').dataset.idx === '1' &&
             document.querySelector('tr[data-pane=filtered]').textContent.includes('网络 timeout')""")
+        if getattr(sys, "frozen", False):
+            import capture
+            program = capture.resolve_adb("adb")
+            version = capture.adb("version", program=program)
+            if "Android Debug Bridge" not in version or not Path(program).is_absolute():
+                raise RuntimeError("Missing packaged adb")
+            report["adb"] = version.splitlines()[1]
+            report["devices"] = len(capture.devices(program))
+            window.run_js("window.logbatClient.nativeCommand('capture')")
+            wait_for("document.querySelector('#adbProgram')?.placeholder === '内置 ADB' && "
+                     "!document.querySelector('.captureSettings').open && "
+                     "!document.querySelector('#liveConfig').dataset.scanning")
         report.update(ok=True, engine=window.run_js("navigator.userAgent"),
                       matched_line=1, raw_count=3, wrap=True, compact=True)
     except Exception as exc:

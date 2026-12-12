@@ -19,13 +19,37 @@
     statusSession = null;
     const config=await ui().api('captureConfig');
     const titles = {adb:'设备采集', command:'命令采集', file:'跟随本地文件'};
+    const custom = config.adbPath !== 'adb' ? config.adbPath : '';
+    const storage = `<label class="field"><span>保存目录</span><input type="text" id="liveDir" value="${esc(config.directory)}"></label>
+      <div class="two"><label class="field"><span>文件夹前缀</span><input type="text" id="livePrefix" value="logbat"></label>
+      <label class="field"><span>每卷行数（0 不分卷）</span><input id="livePart" type="number" min="0" value="100000"></label></div>`;
+    const status = '<p id="liveError" role="status"></p>';
     const fields = {
-      adb:'<div class="devicePath"><label class="field"><span>ADB 路径</span><input type="text" id="adbProgram" value="'+esc(config.adbPath)+'"></label>'+actionButton('刷新设备','scanDevices')+'</div><label class="field"><span>设备</span><select id="liveSerial"></select></label><label class="field"><span>应用范围</span><select id="livePackage" multiple size="4"></select></label><label><input type="checkbox" id="autoReconnect"> 断开后自动重连此设备</label>',
-      command:'<label class="field"><span>程序路径</span><input id="liveProgram" type="text"></label><label class="field"><span>参数（每行一个）</span><textarea id="liveArgs" class="expr" rows="3"></textarea></label>',
-      file:'<label class="field"><span>本机文件路径</span><input id="livePath" type="text"></label>'
+      adb: `<div class="deviceRow">
+          <span class="deviceGlyph">${ui().icon('Smartphone')}</span>
+          <div class="deviceInfo">
+            <select id="liveSerial" aria-label="设备"></select>${status}
+          </div>
+          ${actionButton('刷新','scanDevices')}
+        </div>
+        <div class="deviceOptions">
+          <label class="field"><span>应用范围</span><select id="livePackage" multiple size="5"></select></label>
+          <label><input type="checkbox" id="autoReconnect"> 断开后自动重连</label>
+        </div>
+        <details class="captureSettings">
+          <summary>高级设置</summary>
+          <div class="devicePath"><label class="field"><span>ADB 路径</span>
+            <input type="text" id="adbProgram" value="${esc(custom)}" placeholder="${config.bundledAdb?'内置 ADB':'系统 ADB'}"></label>
+            ${actionButton('恢复默认','resetAdb','subtle')}</div>
+          ${storage}
+        </details>`,
+      command:'<label class="field"><span>程序路径</span><input id="liveProgram" type="text"></label><label class="field"><span>参数（每行一个）</span><textarea id="liveArgs" class="expr" rows="3"></textarea></label>'+storage+status,
+      file:'<label class="field"><span>本机文件路径</span><input id="livePath" type="text"></label>'+status
     };
-    const body = '<div id="liveConfig" data-kind="'+kind+'">'+fields[kind]+(kind==='file'?'':'<div class="two"><label class="field"><span>保存目录</span><input type="text" id="liveDir" value="'+esc(config.directory)+'"></label><label class="field"><span>目录前缀</span><input type="text" id="livePrefix" value="logbat"></label></div><label class="field"><span>每卷行数（0 表示不分卷）</span><input id="livePart" type="number" min="0" value="100000"></label>')+'<p id="liveError" role="status"></p></div>';
-    ui().showDialog(titles[kind], body, actionButton('开始','start','primary'));
+    const body = '<div id="liveConfig" data-kind="'+kind+'">'+fields[kind]+'</div>';
+    const cancel = kind==='adb' ? ui().button('取消','close') : '';
+    ui().showDialog(titles[kind], body, cancel+actionButton('开始','start','primary'));
+    if(kind==='adb') el('adbProgram').dataset.saved=config.adbPath;
     if(kind==='adb') await scanDevices();
   }
   function invalidateDevice() {
@@ -39,25 +63,41 @@
     const current=()=>revision===packageRevision && el('adbProgram')===input;
     el('liveSerial').replaceChildren();
     el('livePackage').replaceChildren();
-    el('liveError').textContent='正在读取设备列表…';
+    el('liveConfig').dataset.scanning='true';
+    el('liveError').textContent='正在查找设备…';
     try {
-      await ui().api('prefsSet',{key:'adbPath',value:path});
+      if (input.dataset.saved !== path) {
+        await ui().api('prefsSet',{key:'adbPath',value:path});
+        input.dataset.saved=path;
+      }
       if(!current())return;
       const result=await ui().api('devices',{adbPath:path});
       if(!current())return;
-      el('liveSerial').innerHTML=result.devices.map(d=>'<option value="'+esc(d.serial)+'" '+(d.state==='device'?'':'disabled')+'>'+esc([d.model,d.serial,d.state].filter(Boolean).join(' · '))+'</option>').join('');
+      delete el('liveConfig').dataset.scanning;
+      const labels = {unauthorized:'未授权', offline:'离线', recovery:'恢复模式'};
+      el('liveSerial').innerHTML=result.devices.map(d=>'<option value="'+esc(d.serial)+'" '+(d.state==='device'?'':'disabled')+'>'+esc([d.model?.replaceAll("_"," "),d.serial,d.state==="device"?"":labels[d.state]||d.state].filter(Boolean).join(' · '))+'</option>').join('');
       const available=result.devices.find(d=>d.state==='device');
-      if(!available){el('liveError').textContent='没有可用设备，请检查连接和 USB 调试授权。';return;}
+      if(!available){
+        el('liveError').textContent=result.devices.some(d=>d.state==='unauthorized')
+          ? '请解锁设备，允许 USB 调试。'
+          : result.devices.length ? '设备离线，请重新连接后刷新。' : '请连接设备并开启 USB 调试。';
+        return;
+      }
       el('liveSerial').value=available.serial;
       await loadPackages();
-    } catch(error) {if(current())report(error);}
+    } catch(error) {
+      if(current()){
+        delete el('liveConfig').dataset.scanning;
+        report(error);
+      }
+    }
   }
   async function loadPackages() {
     const revision=invalidateDevice(),input=el('adbProgram'),path=input.value.trim()||'adb';
     const select=el('liveSerial'),serial=select.value;
     const current=()=>revision===packageRevision && el('liveSerial')===select && select.value===serial;
     el('livePackage').replaceChildren();
-    el('liveError').textContent='正在读取包名与 UID…';
+    el('liveError').textContent='正在读取应用…';
     try {
       const result=await ui().api('packages',{serial,adbPath:path});
       if(!current()) return;
@@ -311,12 +351,13 @@
     if(el('dlg').open && el('liveError'))el('liveError').textContent=error.message;
     else ui().notify(error.message);
   }
-  document.addEventListener('input',e=>{if(e.target.id==='adbProgram'){invalidateDevice();el('liveSerial').replaceChildren();el('livePackage').replaceChildren();el('liveError').textContent='请刷新设备以使用所填路径';}});
+  document.addEventListener('input',e=>{if(e.target.id==='adbProgram'){invalidateDevice();delete el('liveConfig').dataset.scanning;el('liveSerial').replaceChildren();el('livePackage').replaceChildren();el('liveError').textContent='请刷新设备以使用所填路径';}});
   document.addEventListener('change',e=>{if(e.target.id==='liveSerial')loadPackages().catch(report);if(e.target.id==='ruleAction')el('ruleCommandField').hidden=e.target.value!=='shell';});
   document.addEventListener('click',async e=>{
     const button=e.target.closest('[data-capture]');if(!button)return;
     const cmd=button.dataset.capture;button.disabled=true;
     try{
+      if(cmd==='resetAdb'){el('adbProgram').value='';await scanDevices();}
       if(cmd==='scanDevices')await scanDevices();
       if(cmd==='showProcesses')await lookupProcesses(sources.get(statusSession),true);
       if(cmd.startsWith('logcat:')){

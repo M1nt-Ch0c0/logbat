@@ -199,7 +199,7 @@ const menus = {
     ['新建着色规则…', 'newColor', 'Paintbrush'],
   ],
   采集: [
-    ['配置设备采集…', 'capture', 'Smartphone'],
+    ['设备采集…', 'capture', 'Smartphone'],
     ['命令采集…', 'command', 'Terminal'],
     ['跟随文件…', 'followfile', 'FileClock'],
     ['查看采集状态…', 'captureStatus', 'Activity'],
@@ -497,6 +497,7 @@ function editRule(doc) {
   if (liveApply) doc.timer = setTimeout(() => applyRules(doc).catch((e) => notify(e.message)), 130);
 }
 function renderStatus() {
+  syncChrome();
   const n = $('quickStatus');
   n.hidden = !current?.dirty && !current?.error;
   n.className = current?.error ? 'error' : '';
@@ -658,7 +659,24 @@ function styleWindow(body) {
   body.style.setProperty('--log', prefs.size + 'px');
   body.style.setProperty('--row', rowHeight() + 'px');
 }
+// Only send changes that affect native controls. Scrolling and live log
+// refreshes normally return at the first comparison.
+let nativeChrome = '', chromeKey = '', chromeWrites = Promise.resolve();
+function syncChrome() {
+  if (!nativeChrome) return;
+  const modal = $('dlg').open && !finding();
+  const key = nativeChrome === 'windows' ? String(prefs.dark)
+    : [modal, prefs.dark, prefs.compact, current?.session, !!current?.selection[lastPane], current?.name].join('|');
+  if (key === chromeKey) return;
+  chromeKey = key;
+  const disabled = nativeChrome === 'mac' ? Object.values(menus).flat()
+    .map(([, cmd]) => cmd).filter((cmd) => modal || !enabled(cmd)) : [];
+  const state = { dark: prefs.dark, compact: prefs.compact, title: current?.name || 'Logbat', modal, disabled };
+  chromeWrites = chromeWrites.then(() => window.pywebview.api.update_chrome(state))
+    .catch(() => { chromeKey = ''; });
+}
 function applyAppearance() {
+  syncChrome();
   styleWindow(document.body);
   if (detached && !detached.closed) styleWindow(detached.document.body);
   $('compact').setAttribute('aria-pressed', String(prefs.compact));
@@ -1488,8 +1506,10 @@ function showDialog(title, body, buttons = button('完成', 'close', '', 'primar
   $('dlgBody').innerHTML = body;
   $('dlgFoot').innerHTML = buttons;
   if (!$('dlg').open) $('dlg').showModal();
-  $('dlgBody').querySelector('input[type=text], input[type=number]')?.select();
+  syncChrome();
+  $('dlgBody').querySelector('input[type=text]:not(details *), input[type=number]:not(details *)')?.select();
 }
+$('dlg').addEventListener('close', syncChrome);
 function closeDialog() {
   if ($('dlg').open) $('dlg').close();
   modalAction = null;
@@ -2786,6 +2806,16 @@ function handleRowKey(e) {
   }
 }
 window.logbatClient = {
+  nativeMenus: () => menus,
+  useNativeChrome(platform) {
+    nativeChrome = platform;
+    document.body.dataset.desktop = platform;
+    syncChrome();
+  },
+  nativeCommand(cmd) {
+    if ($('dlg').open && !finding()) return;
+    if (['compact', 'theme'].includes(cmd) || enabled(cmd)) dispatch(cmd);
+  },
   api,
   notify,
   showDialog,

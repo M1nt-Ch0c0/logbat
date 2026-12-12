@@ -61,6 +61,7 @@ class Workspace:
         self.process = subprocess.Popen(
             [str(bridge)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             encoding="utf-8", errors="strict", cwd=directory,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.lock = threading.RLock()
         self.upload_names = {}
@@ -207,6 +208,7 @@ class Workspace:
             return {"ok": True}
         if op == "captureConfig":
             return {"ok":True,"directory":str(self.capture_dir),
+                    "bundledAdb":capture.bundled_adb() is not None,
                     "adbPath":self.profile.get("adbPath").get("adbPath") or "adb"}
         if op == "captureProcesses":
             session = data.get("session")
@@ -272,6 +274,8 @@ class Workspace:
             try:
                 if "adbPath" in data and data["adbPath"] != adb_program:
                     raise ValueError("adb 路径已改变，请重新刷新设备")
+                if op != "captureOpen" or data.get("kind") == "adb":
+                    adb_program = capture.resolve_adb(adb_program)
                 if op == "devices":
                     return {"ok": True, "devices": capture.devices(adb_program)}
                 if op == "packages":
@@ -629,9 +633,16 @@ def main():
                     try:
                         webview.settings["ALLOW_DOWNLOADS"] = True
                         workspace.native_picker = NativePicker(workspace, webview).pick_logs
-                        window = webview.create_window("Logbat", server.launch_url, width=1280, height=820)
+                        from desktop import attach
+                        window = webview.create_window("Logbat", server.launch_url, width=1280, height=820,
+                                                       min_size=(440, 360), text_select=True)
+                        attach(window, workspace)
                         window.events.closing += workspace.prepare_exit
-                        webview.start()
+                        if sys.platform == "darwin":
+                            from mac_window import LOCALIZATION
+                            webview.start(localization=LOCALIZATION)
+                        else:
+                            webview.start()
                     finally:
                         server.shutdown()
                         thread.join()

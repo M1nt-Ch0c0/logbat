@@ -242,7 +242,9 @@ def fmt_export(w):
 def usb(w):
     w.menu('采集','capture')
     w.p.locator('#liveSerial').select_option('fixture-01')
-    w.p.locator('#livePackage').select_option('com.example.audit');w.p.locator('#livePart').fill('2')
+    w.p.locator('#livePackage').select_option('com.example.audit')
+    w.p.locator('.captureSettings summary').click()
+    w.p.locator('#livePart').fill('2')
     w.p.locator('[data-capture=start]').click()
     w.row(4,'full').wait_for();w.menu('采集','stop')
     links=w.p.locator('#liveResult a[download]');links.nth(2).wait_for()

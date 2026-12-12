@@ -1457,27 +1457,111 @@ h2 {
     margin-top: 16px;
   }
 }
+/* AppKit owns the macOS title bar, menu and toolbar. */
+body[data-desktop='mac'] .chrome,
+body[data-desktop='windows'] .identity {
+  display: none;
+}
+body[data-desktop='windows'] .chrome {
+  background: var(--chrome);
+  height: 34px;
+  padding-inline: 6px;
+}
+body[data-desktop='windows'] #menus button {
+  padding: 3px 8px;
+}
+body[data-desktop] .documentBar {
+  gap: 8px;
+  padding-inline: 9px;
+}
+body[data-desktop] .start {
+  width: min(92%, 440px);
+  padding-bottom: clamp(32px, 7vh, 88px);
+}
+body[data-desktop] .start h1 {
+  font-size: 18px;
+  margin: 8px 0 20px;
+}
+body[data-desktop] .launch button {
+  font-size: 13px;
+  min-height: 34px;
+  border-radius: 7px;
+  padding-inline: 14px;
+}
+body[data-desktop] footer {
+  background: var(--soft);
+}
+body[data-desktop] dialog:not(.inlineFind) {
+  border-radius: 14px;
+}
+body[data-desktop] dialog::backdrop {
+  background: #10283222;
+}
+body[data-desktop] .dlghead {
+  padding: 14px 14px 5px 20px;
+}
+body[data-desktop] .dlghead h2 {
+  font-size: 15px;
+}
+body[data-desktop] dialog:not(.inlineFind) #dlgFoot {
+  padding: 10px 18px 15px;
+  border: 0;
+  background: var(--bg);
+}
+body[data-desktop] #dlgFoot button {
+  padding-block: 4px;
+}
 @media (prefers-reduced-motion: no-preference) {
-  dialog[open],
-  #pop,
-  #inspect {
-    animation: fade 115ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  :root { --ease: cubic-bezier(.18,.8,.22,1); }
+  dialog[open]:not(.inlineFind) {
+    animation: sheet-in 230ms var(--ease);
   }
-  .start {
-    animation: appear 280ms ease-out;
+  dialog[open]::backdrop { animation: fade 180ms ease-out; }
+  .inlineFind[open], #pop, #inspect, .deviceOptions, .captureSettings[open] > :not(summary) {
+    animation: appear 170ms var(--ease);
   }
+  #toast, #dropHint { animation: rise 180ms var(--ease); }
+  .start h1, .launch, #recentFiles {
+    animation: rise 420ms var(--ease) 90ms backwards;
+  }
+  .landscape { animation: rise 510ms var(--ease); }
+  .trail { animation: trace 800ms ease-out; }
   .flight {
-    transition: transform 320ms ease-out;
+    transform-origin: 261px 82px;
+    animation: takeoff 850ms var(--ease);
+    transition: transform 380ms var(--ease);
   }
-  .start:has(.primary:hover) .flight {
-    transform: translate(4px, -5px);
+  .spark { animation: twinkle 850ms ease-in-out 250ms backwards; }
+  .start:has(.primary:hover) .flight { transform: translate(9px,-8px) rotate(-4deg); }
+  .start:has([data-do='capture']:hover) .flight { transform: translate(-5px,-3px) rotate(4deg); }
+  .launch button, #dlgFoot button, .toolicon, .iconbtn {
+    transition: transform 160ms var(--ease), background-color 120ms, color 120ms;
   }
+  .launch button:active:enabled, #dlgFoot button:active:enabled, .toolicon:active:enabled, .iconbtn:active:enabled {
+    transform: scale(.95);
+    transition-duration: 60ms;
+  }
+  .segments button, .sourceTabGroup { transition: background-color 150ms, color 150ms; }
+  #appearance [data-do='theme'] .ic { animation: turn 260ms var(--ease); }
+  #liveConfig[data-scanning] .deviceGlyph .ic { animation: pulse 850ms ease-in-out infinite alternate; }
 }
 @media (prefers-reduced-motion: reduce) {
-  button {
-    transition: none;
-  }
+  button { transition: none; }
 }
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(-14px) scale(.975); }
+}
+@keyframes rise {
+  from { opacity: 0; translate: 0 9px; }
+}
+@keyframes takeoff {
+  0% { opacity: 0; transform: translate(-55px,18px) rotate(12deg) scale(.86); }
+  65% { opacity: 1; transform: translate(4px,-4px) rotate(-2deg); }
+}
+@keyframes turn { from { transform: rotate(-38deg) scale(.7); } }
+@keyframes trace { from { opacity: 0; stroke-dashoffset: 42; } }
+@keyframes twinkle { 0% { opacity: 0; } 55% { opacity: 1; } 75% { opacity: .45; } }
+@keyframes pulse { from { opacity: .35; } }
 @keyframes appear {
   from {
     opacity: 0;
@@ -1517,21 +1601,43 @@ h2 {
 .invalid .expression:focus-within {
   box-shadow: inset 0 0 0 1px var(--danger);
 }
-.devicePath {
+#dlg:has(#liveConfig[data-kind='adb']) {
+  width: min(420px, 94vw);
+}
+.deviceRow, .devicePath, .deviceOptions > label:last-child {
   display: flex;
+  align-items: center;
   gap: 10px;
-  align-items: flex-end;
 }
-.devicePath .field {
-  flex: 1;
-  margin: 0;
+.deviceRow { min-height: 64px; }
+.deviceGlyph {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  flex: none;
+  background: var(--pale);
+  width: 40px;
+  height: 44px;
+  border-radius: 11px;
 }
-#liveConfig[data-kind='adb']:has(#liveSerial:empty) > :not(.devicePath, #liveError) {
+.deviceGlyph .ic { width: 24px; height: 24px; }
+.deviceInfo, .devicePath .field { min-width: 0; flex: 1; }
+.deviceInfo #liveError { margin: 0; color: var(--ink); }
+.deviceInfo #liveSerial { width: 100%; }
+.deviceRow button { padding: 4px 12px; }
+#liveSerial:empty, #liveConfig:has(#livePackage:empty) .deviceOptions {
   display: none;
 }
-#liveConfig[data-kind='adb']:has(#livePackage:empty) label:has(#livePackage) {
-  display: none;
+.deviceOptions > label:last-child { gap: 6px; }
+.captureSettings {
+  border-top: 1px solid var(--hair);
+  margin-top: 12px;
+  padding-top: 11px;
 }
+.captureSettings summary { color: var(--mut); font-size: 12px; }
+.devicePath { align-items: flex-end; margin-top: 10px; }
+.devicePath .field { margin: 0; }
+.devicePath button { padding: 7px 6px; font-size: 12px; }
 .paneHead small {
   color: var(--mut);
   font-size: 11px;
