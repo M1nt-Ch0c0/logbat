@@ -65,6 +65,14 @@ enum Command {
         #[serde(default)]
         level: String,
     },
+    #[serde(rename = "previewFilter")]
+    PreviewFilter {
+        session: String,
+        rules: Vec<FilterRule>,
+        #[serde(default)]
+        level: String,
+        limit: Option<usize>,
+    },
     Page {
         session: String,
         scope: Scope,
@@ -95,7 +103,8 @@ enum Command {
     },
     Bookmark {
         session: String,
-        id: u64,
+        id: Option<u64>,
+        ids: Option<Vec<u64>>,
         on: bool,
     },
     Find {
@@ -305,7 +314,7 @@ fn parse_format(
     Ok((named, None))
 }
 
-fn filter(sess: &mut Session, rules: Vec<FilterRule>, level: String) -> Result<Value> {
+fn parse_filter(rules: Vec<FilterRule>, level: String) -> Result<(ViewSpec, Vec<FieldRule>)> {
     if rules.len() > 256 {
         return Err("too many filter conditions".into());
     }
@@ -332,17 +341,13 @@ fn filter(sess: &mut Session, rules: Vec<FilterRule>, level: String) -> Result<V
         [x] if b"VDIWEF".contains(x) => Some(*x),
         _ => return Err("unknown log level".into()),
     };
-    let req = sess.next_request()?;
-    sess.backend.set_read_filter(
-        sess.revision().session,
-        req,
+    Ok((
         ViewSpec {
             min_level,
             ..Default::default()
         },
         compiled,
-    )?;
-    Ok(sess.stats())
+    ))
 }
 
 fn wire_rule(rule: &FieldRule) -> Value {
@@ -617,12 +622,8 @@ impl Bridge {
                 }
                 let sess = self.session(&session)?;
                 let request = sess.next_request()?;
-                sess.backend.set_processes(
-                    sess.revision().session,
-                    request,
-                    source_key,
-                    table,
-                )?;
+                sess.backend
+                    .set_processes(sess.revision().session, request, source_key, table)?;
                 Ok(sess.stats())
             }
             Command::Sources { session } => {
@@ -636,7 +637,33 @@ impl Bridge {
                 session,
                 rules,
                 level,
-            } => filter(self.session(&session)?, rules, level),
+            } => {
+                let (view, rules) = parse_filter(rules, level)?;
+                let sess = self.session(&session)?;
+                let req = sess.next_request()?;
+                sess.backend
+                    .set_read_filter(sess.revision().session, req, view, rules)?;
+                Ok(sess.stats())
+            }
+            Command::PreviewFilter {
+                session,
+                rules,
+                level,
+                limit,
+            } => {
+                let limit = limit.unwrap_or(4);
+                if !(1..=20).contains(&limit) {
+                    return Err("preview limit must be between 1 and 20".into());
+                }
+                let (view, rules) = parse_filter(rules, level)?;
+                let snap = self
+                    .session(&session)?
+                    .snapshot()?
+                    .preview_read_filter(view, &rules)?;
+                let mut result = page(&snap, Scope::Filtered, 0, limit)?;
+                result["matched"] = json!(snap.len(true));
+                Ok(result)
+            }
             Command::Page {
                 session,
                 scope,
@@ -704,15 +731,24 @@ impl Bridge {
                 }
                 Ok(sess.stats())
             }
-            Command::Bookmark { session, id, on } => {
+            Command::Bookmark {
+                session,
+                id,
+                ids,
+                on,
+            } => {
                 let sess = self.session(&session)?;
-                sess.backend.set_bookmark(
-                    RowId {
-                        session: sess.revision().session,
-                        sequence: id,
-                    },
-                    on,
-                )?;
+                let session = sess.revision().session;
+                match (id, ids) {
+                    (Some(sequence), None) => {
+                        sess.backend.set_bookmark(RowId { session, sequence }, on)?
+                    }
+                    (None, Some(mut ids)) => {
+                        ids.sort_unstable();
+                        sess.backend.set_bookmarks(session, &ids, on)?
+                    }
+                    _ => return Err("supply exactly one of id or ids".into()),
+                };
                 Ok(sess.stats())
             }
             Command::Find {
@@ -882,7 +918,8 @@ impl Bridge {
                 {
                     return Err("previous capture is active or has unresolved writes".into());
                 }
-                let handle = capture::start(&sess.backend, &Value::Object(config), sess.capture.as_ref())?;
+                let handle =
+                    capture::start(&sess.backend, &Value::Object(config), sess.capture.as_ref())?;
                 let result = capture::status(&handle, false);
                 sess.capture = Some(handle);
                 Ok(result)

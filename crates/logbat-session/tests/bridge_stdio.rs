@@ -176,3 +176,72 @@ fn capture_maps_pid_per_generation_and_recovers_after_terminal_reader_failure() 
     drop(rpc);
     assert!(bridge.wait().unwrap().success());
 }
+
+#[test]
+fn desktop_bookmark_batches_and_read_only_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("custom.log");
+    fs::write(&path, "11;NOTICE;apple\n22;ALERT;Apple\n33;ALERT;Pear\n").unwrap();
+    let (mut rpc, mut bridge) = protocol();
+    let session = rpc(json!({"op":"open","paths":[path]}))["session"].clone();
+
+    let mut config = json!({"op":"previewFormat","session":session,"format":"custom","limit":1,
+        "columns":["PID","Level","Log"],"pidAt":0,"levelAt":1,"messageAt":2,
+        "delimiter":";","levels":{"NOTICE":"I","ALERT":"E"}});
+    let sample = rpc(config.clone());
+    assert_eq!(
+        sample["rows"][0]["columns"],
+        json!(["11", "NOTICE", "apple"]),
+        "{sample}"
+    );
+    config["op"] = json!("format");
+    config.as_object_mut().unwrap().remove("limit");
+    assert_eq!(rpc(config)["ok"], true);
+    let applied =
+        rpc(json!({"op":"filter","session":session,"rules":[{"field":"msg","pattern":"pear"}]}));
+    assert_eq!(applied["matched"], 1);
+    let mut cmd = json!({"op":"previewFilter","session":session,"limit":1,
+        "rules":[{"field":"msg","pattern":"^apple$","regex":true,"caseOn":false}]});
+    let preview = rpc(cmd.clone());
+    assert_eq!(preview["matched"], 2, "{preview}");
+    assert_eq!(preview["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["rows"][0]["msg"], "apple");
+    cmd["level"] = json!("W");
+    let warning = rpc(cmd.clone());
+    assert_eq!(warning["matched"], 1);
+    assert_eq!(warning["rows"][0]["id"], 1);
+    cmd["rules"][0]["pattern"] = json!("[");
+    assert_eq!(rpc(cmd)["ok"], false);
+    let page = rpc(json!({"op":"page","session":session,"scope":"filtered","start":0,"limit":4}));
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["rows"][0]["id"], 2);
+
+    for mut invalid in [
+        json!({}),
+        json!({"id":1,"ids":[0]}),
+        json!({"ids":[]}),
+        json!({"ids":[1,3]}),
+    ] {
+        invalid["op"] = json!("bookmark");
+        invalid["session"] = session.clone();
+        invalid["on"] = json!(true);
+        assert_eq!(rpc(invalid)["ok"], false);
+    }
+    let marks = json!({"op":"page","session":session,"scope":"bookmarks","start":0,"limit":4});
+    assert_eq!(rpc(marks.clone())["total"], 0);
+    assert_eq!(
+        rpc(json!({"op":"bookmark","session":session,"ids":[2,0,2],"on":true}))["ok"],
+        true
+    );
+    let listed = rpc(marks.clone());
+    assert_eq!(listed["total"], 2);
+    assert_eq!(listed["rows"][0]["id"], 0);
+    assert_eq!(listed["rows"][1]["id"], 2);
+    assert_eq!(
+        rpc(json!({"op":"bookmark","session":session,"ids":[0,2],"on":false}))["ok"],
+        true
+    );
+    assert_eq!(rpc(marks)["total"], 0);
+    drop(rpc);
+    assert!(bridge.wait().unwrap().success());
+}

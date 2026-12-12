@@ -578,24 +578,36 @@ impl Version {
         })
     }
     pub fn mark(&mut self, id: u64, on: bool) -> Result<bool> {
-        let n = id / SLOTS as u64;
-        let i = id as usize % SLOTS;
-        let p = self
-            .rows
-            .tree
-            .get(n)
-            .filter(|p| p.live.has(i))
-            .ok_or(Error::Stale)?;
-        if p.marks.has(i) == on {
-            return Ok(false);
+        self.mark_many(&[id], on)
+    }
+    pub fn mark_many(&mut self, ids: &[u64], on: bool) -> Result<bool> {
+        let mut changed = false;
+        let mut reader = Reader::default();
+        for group in ids.chunk_by(|a, b| a / SLOTS as u64 == b / SLOTS as u64) {
+            let n = group[0] / SLOTS as u64;
+            let mut page = self.rows.tree.get(n).ok_or(Error::Stale)?.clone();
+            let mut dirty = false;
+            for &id in group {
+                let i = id as usize % SLOTS;
+                if !page.live.has(i) {
+                    return Err(Error::Stale);
+                }
+                if page.marks.has(i) == on {
+                    continue;
+                }
+                page.marks.set(i, on);
+                if self.plan.settings.bookmarks_only {
+                    let kept = self.keeps_with(page.at(i)?, on, None, &mut reader)?;
+                    page.kept.set(i, kept);
+                }
+                dirty = true;
+            }
+            if dirty {
+                self.rows.set_page(n, page, &self.pool)?;
+                changed = true;
+            }
         }
-        let mut next = p.clone();
-        next.marks.set(i, on);
-        if self.plan.settings.bookmarks_only {
-            next.kept.set(i, self.keeps(next.at(i)?, on, None)?);
-        }
-        self.rows.set_page(n, next, &self.pool)?;
-        Ok(true)
+        Ok(changed)
     }
     pub fn apply(
         &mut self,

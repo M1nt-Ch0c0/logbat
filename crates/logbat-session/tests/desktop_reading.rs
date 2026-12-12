@@ -397,3 +397,35 @@ fn id_search_can_match_an_unrenderable_row_and_combined_pid_remains_searchable()
     );
     assert!(full.find_text(None, true, "MID", false, true).is_err());
 }
+
+#[test]
+fn grouped_bookmarks_commit_once_and_roll_back_across_pages() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("marks.log");
+    fs::write(&path, "note\n".repeat(800)).unwrap();
+    let backend = Backend::new(Options::default()).unwrap();
+    let id = backend
+        .start_open(&[path], None)
+        .unwrap()
+        .wait()
+        .unwrap()
+        .session;
+    let start = backend.set_bookmarks_only(id, 1, true).unwrap();
+    let old = backend.snapshot(start).unwrap();
+    let rows = [0, 1, 1, 255, 256, 799];
+    let marked = backend.set_bookmarks(id, &rows, true).unwrap();
+    assert_eq!(marked.view, start.view + 1);
+    assert_eq!(old.len(true), 0);
+    assert_eq!(backend.set_bookmarks(id, &rows, true).unwrap(), marked);
+    assert!(backend.set_bookmarks(id, &[0, 1, 256, 800], false).is_err());
+    let snap = backend.snapshot(marked).unwrap();
+    let listed = sequences(&snap.read_pane(ReadScope::Filtered).unwrap());
+    assert_eq!(listed, [0, 1, 255, 256, 799]);
+    assert_eq!(
+        sequences(&snap.read_pane(ReadScope::Bookmarks).unwrap()),
+        listed
+    );
+    let off = backend.set_bookmarks(id, &rows, false).unwrap();
+    assert_eq!(off.view, marked.view + 1);
+    assert_eq!(backend.snapshot(off).unwrap().len(true), 0);
+}

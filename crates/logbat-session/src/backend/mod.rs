@@ -446,8 +446,16 @@ impl Backend {
         self.snapshot(r)?.find_prev(before)
     }
     pub fn set_bookmark(&self, row: RowId, on: bool) -> Result<Revision> {
-        self.shared().edit(row.session, |v, _, _| {
-            let changed = v.mark(row.sequence, on)?;
+        self.set_bookmarks(row.session, &[row.sequence], on)
+    }
+    /// Set a group of source row IDs in one revision. An invalid row aborts
+    /// the entire edit. Consecutive IDs on the same index page share a write.
+    pub fn set_bookmarks(&self, id: u64, sequences: &[u64], on: bool) -> Result<Revision> {
+        if sequences.is_empty() {
+            return Err(Error::invalid("empty bookmark selection"));
+        }
+        self.shared().edit(id, |v, _, _| {
+            let changed = v.mark_many(sequences, on)?;
             if changed {
                 v.rev.view += 1;
             }

@@ -31,6 +31,17 @@ impl Snapshot {
     pub fn custom_format(&self) -> Option<&CustomFormat> {
         self.version.plan.custom.as_deref()
     }
+    /// Evaluate a candidate filter against this pinned snapshot only. The
+    /// preview keeps the active input format and never changes the live view.
+    pub fn preview_read_filter(mut self, view: ViewSpec, rules: &[FieldRule]) -> Result<Self> {
+        let draft = Arc::make_mut(&mut self.version);
+        let mut settings = draft.plan.settings.clone();
+        settings.view = view;
+        settings.bookmarks_only = false;
+        draft.plan = Plan::with_schema(settings, rules, draft.plan.custom.clone(), &draft.pool)?;
+        draft.rebuild(None, || Ok(()))?;
+        Ok(self)
+    }
     /// Parse the first available physical rows with the candidate format. The draft
     /// shares the snapshot's immutable source data and never publishes a revision.
     pub fn preview_format(
