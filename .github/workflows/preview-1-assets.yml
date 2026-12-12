@@ -1,0 +1,37 @@
+name: Attach verified Logbat Preview 1 packages
+on:
+  push:
+    branches: [release/v0.1.0-preview.1]
+    paths: [.github/workflows/preview-1-assets.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_REPO: M1nt-Ch0c0/logbat
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48978935835
+          pattern: Logbat-*
+          merge-multiple: true
+          github-token: ${{ github.token }}
+      - name: Match both inspected binaries and attach only to the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mv Logbat-Windows.zip Logbat-Windows-x64.zip
+          mv Logbat-macOS.zip Logbat-macOS-arm64.zip
+          cat > SHA256SUMS.txt <<'SUMS'
+          0b46190883936c2491711d923f514e24a92a89c201009f6da4884816be6a4bb5  Logbat-Windows-x64.zip
+          c8a7355afc0d3054a98079d153bc2258ebffabbd6c7b645fc433e126df6439ae  Logbat-macOS-arm64.zip
+          SUMS
+          sha256sum --check SHA256SUMS.txt
+          gh api "repos/$GH_REPO/releases/479493116" | jq -e '
+            .draft and .prerelease and .tag_name == "v0.1.0-preview.1" and
+            .target_commitish == "c29d2be28dedb4219fa54d219b2f08a606f1b19c" and (.assets | length == 0)'
+          gh release upload v0.1.0-preview.1 Logbat-Windows-x64.zip Logbat-macOS-arm64.zip SHA256SUMS.txt
