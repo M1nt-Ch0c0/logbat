@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -79,6 +80,8 @@ def exercise_window(webview, report):
             version = capture.adb("version", program=program)
             if "Android Debug Bridge" not in version or not Path(program).is_absolute():
                 raise RuntimeError("Missing packaged adb")
+            if os.name == "nt" and Path(program).is_relative_to(Path(sys.executable).parent):
+                raise RuntimeError("ADB still holds the portable folder open")
             report["adb"] = version.splitlines()[1]
             report["devices"] = len(capture.devices(program))
             window.run_js("window.logbatClient.nativeCommand('capture')")
@@ -144,7 +147,24 @@ def verify(args):
                         "--capture-dir", str(work / "capture"), str(source)])
         if args.bridge:
             command.extend(["--bridge", str(args.bridge.resolve(strict=True))])
-        proc = subprocess.run(command, cwd=work, timeout=100)
+        env = os.environ.copy()
+        if args.bundle:
+            # Exercise real discovery with a dedicated server. Never shut down
+            # the user's shared adb service when running the smoke locally.
+            with socket.socket() as reserved:
+                reserved.bind(("127.0.0.1", 0))
+                port = reserved.getsockname()[1]
+            env["ADB_SERVER_SOCKET"] = f"tcp:localhost:{port}"
+            if os.name == "nt":
+                adb = launcher.parent / "_internal/platform-tools/adb.exe"
+            else:
+                adb = launcher.parent.parent / "Frameworks/platform-tools/adb"
+        try:
+            proc = subprocess.run(command, cwd=work, timeout=100, env=env)
+        finally:
+            if args.bundle and adb.is_file():
+                subprocess.run([str(adb), "-P", str(port), "kill-server"], cwd=work,
+                               timeout=10, capture_output=True)
         if not report.is_file():
             raise SystemExit(f"Desktop launcher exited {proc.returncode} without a test report")
         result = json.loads(report.read_text(encoding="utf-8"))

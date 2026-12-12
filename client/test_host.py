@@ -74,6 +74,26 @@ class HostTest(unittest.TestCase):
                 self.assertEqual(request["program"], str(bundled))
                 self.assertEqual(request["args"], ["-s", "usb", "logcat", "-v", "threadtime"])
 
+    def test_windows_adb_cache_keeps_the_portable_copy_replaceable(self):
+        import capture
+        base = self.workspace.directory
+        binary = base / "adb.exe"
+        for name in ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"):
+            (base / name).write_bytes(name.encode())
+        cache = base / "用户缓存"
+        first = capture.windows_adb(binary, cache)
+        self.assertEqual(first.read_bytes(), b"adb.exe")
+        self.assertEqual(first.with_name("AdbWinApi.dll").read_bytes(), b"AdbWinApi.dll")
+        capture.windows_adb.cache_clear()
+        first.write_bytes(b"broken")
+        self.assertEqual(capture.windows_adb(binary, cache).read_bytes(), b"adb.exe")
+        capture.windows_adb.cache_clear()
+        binary.write_bytes(b"new")
+        second = capture.windows_adb(binary, cache)
+        self.assertNotEqual(first.parent, second.parent)
+        self.assertEqual(first.read_bytes(), b"adb.exe")
+        self.assertEqual(second.read_bytes(), b"new")
+
     def test_platform_tools_rejects_unverified_archives(self):
         from bundle_adb import stage_adb
         archive = self.workspace.directory / "invalid.zip"

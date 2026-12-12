@@ -1,8 +1,11 @@
 """Host-side Android discovery and recording lifecycle for the local client."""
+import hashlib
 import os
 import re
-import sys
 import subprocess
+import sys
+import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -11,6 +14,33 @@ def bundled_adb():
         return None
     name = "adb.exe" if os.name == "nt" else "adb"
     return Path(__file__).resolve().parent / "platform-tools" / name
+
+
+@lru_cache(maxsize=1)
+def windows_adb(executable, cache):
+    # The shared adb server can outlive Logbat. Keep its image out of the
+    # portable folder so updates work without killing another tool's server.
+    files = {}
+    digest = hashlib.sha256()
+    for name in ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"):
+        content = executable.with_name(name).read_bytes()
+        files[name] = content
+        digest.update(hashlib.sha256(content).digest())
+    folder = cache / digest.hexdigest()[:24]
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, content in files.items():
+        target = folder / name
+        if target.is_file() and target.read_bytes() == content:
+            continue
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            staged = Path(tmp) / name
+            staged.write_bytes(content)
+            try:
+                staged.replace(target)
+            except PermissionError:
+                if not target.is_file() or target.read_bytes() != content:
+                    raise
+    return folder / "adb.exe"
 
 
 def resolve_adb(preference):
@@ -22,6 +52,9 @@ def resolve_adb(preference):
         return "adb"
     if not executable.is_file():
         raise ValueError("内置 ADB 缺失，请重新安装或选择其他 ADB。")
+    if os.name == "nt" and executable.name == "adb.exe":
+        from user_profile import default_directory
+        executable = windows_adb(executable, default_directory() / "platform-tools")
     return str(executable)
 
 
