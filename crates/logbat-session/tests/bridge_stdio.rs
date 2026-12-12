@@ -56,6 +56,18 @@ fn desktop_protocol_isolates_tabs_and_preserves_export_bytes() {
     assert_eq!(page["rows"][0]["msg"], "timeout reach");
     assert_eq!(page["rows"][1]["bookmarked"], true);
     assert_eq!(page["rows"][1]["id"], 2);
+    for (scope, limit, start, last) in [
+        ("full", 2, 2, 3),
+        ("withBookmarks", 1, 1, 2),
+        ("filtered", 20, 0, 0),
+    ] {
+        let tail = rpc(
+            json!({"op":"page","session":id,"scope":scope,"start":99,"limit":limit,"tail":true}),
+        );
+        assert_eq!(tail["start"], start);
+        assert_eq!(tail["next"], tail["total"]);
+        assert_eq!(tail["rows"].as_array().unwrap().last().unwrap()["id"], last);
+    }
     let found = rpc(
         json!({"op":"find","session":id,"scope":"full","pattern":"IDLE","after":null,"backwards":true}),
     );

@@ -195,11 +195,12 @@
     clearTimeout(source.timer);
     const revision=(source.pollRevision||0)+1;
     source.pollRevision=revision;
-    let failed=false;
+    let failed=false, active=false;
     try {
       const status=await ui().api(stop?'captureStop':'captureStatus',{session:source.session,volumeStart:source.volumeStart});
       if(!sources.has(source.session)||source.pollRevision!==revision) return;
       const prior=source.status;source.status=status;
+      active=status.total>prior.total && ui().following(source.session);
       if(source.restartAt && (status.offset>0 || (status.state==='running'&&Date.now()-source.restartAt>=10000))){
         if(source.interrupted){
           source.lastGap=source.interrupted+' 至 '+new Date().toLocaleTimeString()+'，期间缺失行数未知';
@@ -218,7 +219,7 @@
     }catch(err){failed=true;ui().notify(err.message);}
     finally{
       if(sources.has(source.session)&&source.pollRevision===revision&&!terminal(source.status.state))
-        source.timer=setTimeout(()=>poll(source),failed?2500:600);
+        source.timer=setTimeout(()=>poll(source),failed?2500:active?180:600);
     }
   }
 

@@ -78,6 +78,8 @@ enum Command {
         scope: Scope,
         start: u64,
         limit: usize,
+        #[serde(default)]
+        tail: bool,
     },
     Export {
         session: String,
@@ -395,11 +397,18 @@ fn wire_row(snap: &Snapshot, cols: &[String], row: DisplayRow) -> Result<Value> 
         "msg":field(snap.message_column()).unwrap_or(&raw),"raw":raw,"bookmarked":row.bookmarked,"columns":row.columns}),
     )
 }
-fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize) -> Result<Value> {
+fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize, tail: bool) -> Result<Value> {
     if !(1..=PAGE_ROWS).contains(&limit) {
         return Err("page limit must be between 1 and 512".into());
     }
     let pane = snap.read_pane(scope.into())?;
+    // A live source can append between the status poll and this read.
+    // Resolve both ends of a tail request on the same immutable pane.
+    let start = if tail {
+        pane.len().saturating_sub(limit as u64)
+    } else {
+        start
+    };
     let mut out = Vec::new();
     let mut bytes = 0;
     const PREFIX_BYTES: usize = 4096;
@@ -465,7 +474,7 @@ fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize) -> Result<Value
         }
     }
     Ok(
-        json!({"ok":true,"total":pane.len(),"next":pos,"rows":out,"columnNames":snap.settings().format.columns}),
+        json!({"ok":true,"total":pane.len(),"start":start,"next":pos,"rows":out,"columnNames":snap.settings().format.columns}),
     )
 }
 fn export(
@@ -660,7 +669,7 @@ impl Bridge {
                     .session(&session)?
                     .snapshot()?
                     .preview_read_filter(view, &rules)?;
-                let mut result = page(&snap, Scope::Filtered, 0, limit)?;
+                let mut result = page(&snap, Scope::Filtered, 0, limit, false)?;
                 result["matched"] = json!(snap.len(true));
                 Ok(result)
             }
@@ -669,7 +678,14 @@ impl Bridge {
                 scope,
                 start,
                 limit,
-            } => page(&self.session(&session)?.snapshot()?, scope, start, limit),
+                tail,
+            } => page(
+                &self.session(&session)?.snapshot()?,
+                scope,
+                start,
+                limit,
+                tail,
+            ),
             Command::Export {
                 session,
                 scope,

@@ -709,44 +709,51 @@ dialog.inlineFind[open] {
 }
 .logtable {
   width: 100%;
-  min-width: var(--table-width, 390px);
+  min-width: calc(var(--metadata) + var(--message-width, 86px));
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font: var(--log)/1.35 var(--mono);
   white-space: nowrap;
 }
-body:not(.wrap) .logtable {
-  table-layout: auto;
+body:not(.wrap) .lineText {
+  display: inline-block;
+  white-space: pre;
 }
-body:not(.wrap) .head-id {
-  min-width: var(--gutter);
-}
-body:not(.wrap) .head-time {
-  min-width: calc(12 * var(--log) * .61 + 20px);
-}
-body:not(.wrap) .head-lv {
-  min-width: 42px;
-}
-body:not(.wrap) .head-tag {
-  min-width: clamp(72px, 16cqw, 180px);
-}
-.logtable tr[data-preview] td:last-child::after {
+.logtable tr[data-preview] .lineText::after {
   content: '… 双击查看原文';
   color: var(--accent);
   font: 12px var(--sans);
 }
 .wrap .logtable {
-  min-width: calc(var(--gutter) + var(--wrap-columns));
+  min-width: calc(var(--metadata) + 86px);
+}
+.colLabel {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.colGrip {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.colGrip::after {
+  content: '';
+  position: absolute;
+  inset: 24% 1px 24% auto;
+  width: 1px;
+  background: var(--line);
+}
+.colGrip:is(:hover, :focus-visible, .dragging)::after {
+  inset-block: 0;
+  width: 2px;
+  background: var(--accent);
 }
 @container (max-width: 470px) {
-  .wrap .logtable .col-time {
-    width: min(27%, 14ch);
-  }
-  .wrap .logtable .col-tag,
-  .wrap .logtable .col-pid {
-    width: 13%;
-  }
   .wrap .logtable td,
   .wrap .logtable th {
     padding-inline: 3px;
@@ -789,21 +796,6 @@ body:not(.wrap) .head-tag {
   padding: 0;
   font-size: 0;
   line-height: 0;
-}
-.logtable .col-id {
-  width: var(--gutter, 55px);
-}
-.logtable .col-time {
-  width: calc(12ch + 20px);
-}
-.logtable .col-lv {
-  width: 42px;
-}
-.logtable .col-tag {
-  width: clamp(72px, 16cqw, 180px);
-}
-.logtable .col-pid {
-  width: 65px;
 }
 .logtable td:first-child,
 .logtable th:first-child {

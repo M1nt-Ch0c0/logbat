@@ -675,6 +675,142 @@ def shortcuts(w):
     return ['Ctrl+B','Ctrl+F','Ctrl+G']
 
 
+def live_tail(w):
+    # Over MAX_SCROLL_HEIGHT with either density. Long and short batches
+    # should change only the scrollable extent, never the message origin.
+    path=w.data/'follow-burst.log'
+    def append(count,wide=False):
+        tag,body=('LongDeviceNetworkServiceTagName','x'*700) if wide else ('Net','ok')
+        with path.open('ab') as f:
+            f.write((f'01-02 10:00:00.000  101  11 I {tag} : {body}\n').encode()*count)
+    p=w.p
+    def at_end(count):
+        p.wait_for_function("""count=>{
+            const sc=document.querySelector('[data-scroll=full]');
+            const row=sc?.querySelector('tr[data-idx="'+(count-1)+'"]');
+            return row && Math.abs(sc.scrollHeight-sc.scrollTop-sc.clientHeight)<=1 &&
+                Math.abs(row.getBoundingClientRect().bottom-sc.getBoundingClientRect().top-sc.clientHeight)<=2;
+        }""",arg=count,timeout=45000)
+    n=455417
+    append(n)
+    w.menu('采集','followfile')
+    p.locator('#livePath').fill(str(path))
+    p.locator('[data-capture=start]').click()
+    at_end(n)
+    w.condition('QosController',field='tag')
+    p.locator('[data-scroll=filtered] .empty').wait_for()
+    sc=p.locator('[data-scroll=full]')
+    before=sc.locator('th:last-child').bounding_box()['x']
+    p.evaluate("""()=>{
+        const sc=document.querySelector('[data-scroll=full]'), fetchPage=window.logbatRequest;
+        window.delayNext=true;
+        window.logbatRequest=async(url,options)=>{
+            const request=JSON.parse(options.body);
+            const response=await fetchPage(url,options);
+            if(window.delayNext && request.op==='page' && request.scope==='full'){
+                window.delayNext=false;
+                await new Promise(resolve=>window.finishRead=resolve);
+            }
+            return response;
+        };
+        window.badFrames=0;
+        window.trackTail=()=>{
+            const first=sc.querySelector('tr[data-pos]'), last=sc.querySelector('tr[data-pos]:nth-last-child(2)');
+            const bottom=sc.getBoundingClientRect().top+sc.clientHeight;
+            const count=Number(sc.parentElement.querySelector('.count').textContent.replaceAll(',',''));
+            if(!first || !last || Number(last.dataset.pos)!==count-1 ||
+                first.getBoundingClientRect().top>sc.querySelector('th').getBoundingClientRect().bottom+2 ||
+                Math.abs(last.getBoundingClientRect().bottom-bottom)>2)window.badFrames++;
+            window.tailFrame=requestAnimationFrame(window.trackTail);
+        };
+        window.trackTail();
+    }""")
+    append(340,True)
+    p.wait_for_function('()=>!!window.finishRead')
+    # A new captureStatus arrives during the outstanding page read.
+    append(380)
+    with p.expect_response(lambda r:r.url.endswith('/api') and r.request.post_data_json.get('op')=='captureStatus'):
+        pass
+    require(w.row(n-1,'full').count(),1)
+    p.evaluate("window.finishRead()")
+    n+=720
+    at_end(n)
+    append(230,True)
+    n+=230
+    at_end(n)
+    require(sc.locator('th:last-child').bounding_box()['x'],before)
+    require(p.evaluate('()=>{cancelAnimationFrame(window.tailFrame);return window.badFrames}'),0)
+    # Pause on this page, then resume with a substantially different tail.
+    w.act('follow')
+    def first_visible():
+        return sc.evaluate("""s=>{
+            const r=s.getBoundingClientRect();
+            return document.elementFromPoint(r.left+12,s.querySelector('th').getBoundingClientRect().bottom+4)
+              ?.closest('[data-idx]')?.dataset.idx;
+        }""")
+    anchor=first_visible()
+    if not anchor:raise AssertionError('missing first visible row')
+    append(1100)
+    n+=1100
+    p.wait_for_function("n=>document.querySelector('[aria-label=全文上下文] .count').textContent.replaceAll(',','')===String(n)",arg=n)
+    require(first_visible(),anchor)
+    w.act('follow')
+    at_end(n)
+    sc.evaluate('s=>s.scrollTop-=4000')
+    p.locator('[data-do=follow][aria-pressed=false]').wait_for()
+    w.act('follow')
+    at_end(n)
+    w.act('compact')
+    w.act('wrap')
+    append(300,True)
+    n+=300
+    at_end(n)
+    require(p.locator('[data-do=follow]').get_attribute('aria-pressed'),'true')
+    return {'finalRows':n,'badFrames':0,'pausedAt':anchor,'messageX':before}
+
+
+def resize_columns(w):
+    p=w.p
+    path=w.data/'width.log'
+    path.write_text(('01-02 10:00:00.000  101  11 I NetworkService   : example '+('x'*350)+'\n')*260,encoding='utf-8')
+    w.load('width.log',260)
+    pane=p.locator('[data-scroll=full]')
+    tag=pane.locator('.head-tag')
+    grip=tag.locator('.colGrip')
+    def width():
+        return round(tag.bounding_box()['width'])
+    def drag(delta):
+        box=grip.bounding_box()
+        x,y=box['x']+5,box['y']+10
+        p.mouse.move(x,y)
+        p.mouse.down()
+        p.mouse.move(x+delta,y,steps=6)
+        p.mouse.up()
+    before=width()
+    other=p.locator('[data-scroll=filtered] .head-tag')
+    left=other.bounding_box()['width']
+    w.row(5,'full').locator('td.nm').click()
+    drag(87)
+    require(width(),before+87)
+    require(other.bounding_box()['width'],left)
+    require(w.row(5,'full').get_attribute('aria-selected'),'true')
+    require(pane.evaluate('s=>s.scrollWidth>s.clientWidth'),True)
+    w.act('wrap')
+    drag(-26)
+    require(width(),before+61)
+    require(pane.evaluate('s=>s.scrollWidth===s.clientWidth'),True)
+    require(w.row(5,'full').get_attribute('aria-selected'),'true')
+    grip.press('ArrowLeft')
+    require(width(),before+53)
+    p.wait_for_function("async expected=>(await window.logbatClient.api('prefsGet')).values.prefs?.widths?.['full:tag']===expected",arg=before+53)
+    p.reload(wait_until='networkidle')
+    w.load('width.log',260)
+    require(width(),before+53)
+    grip.dblclick()
+    require(width(),before)
+    return {'initial':before,'saved':before+53,'restored':width()}
+
+
 def scroll_review(w):
     # Equal-length messages have the same wrapped height. Scrolling to 60%
     # should expose line 120, even after a different virtual page is loaded.
@@ -699,7 +835,10 @@ def scroll_review(w):
         return td.clientWidth;
     }""")
     if width<60:raise AssertionError(f'narrow wrapped message column: {width}px')
-    return {'narrowMessageWidth':width,'visibleAt60Percent':120}
+    w.act('wrap')
+    w.p.set_viewport_size({'width':1440,'height':900})
+    w.p.locator('.splitHandle').dblclick()
+    return {'narrowMessageWidth':width,'visibleAt60Percent':120,'columnWidths':resize_columns(w)}
 
 
 def ux_review(w):
@@ -953,7 +1092,7 @@ def main():
             ('FLT-02',legacy_inline,'pass'),('FLT-09',presets,'partial'),('FMT-06',custom,'partial'),
             ('CFG-02',import_xml,'partial'),('OUT-02',clipboard_multi,'partial'),('UI-04',row_interactions,'partial'),
             ('FILE-03',multiple_open,'partial'),('UI-05',selection_tool,'partial'),('FILE-04',reload_file,'pass'),('FILE-06',native_filename,'partial'),('NAV-01',selection_review,'partial'),('NAV-02',bulk_bookmarks,'pass'),('UI-11',help_screen,'partial'),
-            ('UI-10',process_modes,'partial'),('UI-07',file_and_usb_controls,'partial'),('FLT-11',filter_enable,'partial'),('UI-06',shortcuts,'partial'),('ADB-08',capture_adb_review,'partial'),('LIVE-06',capture_review,'partial'),('UI-12',scroll_review,'partial'),('UI-09',small_window,'partial'),('PERF-04',long_detail,'partial')]
+            ('UI-10',process_modes,'partial'),('UI-07',file_and_usb_controls,'partial'),('FLT-11',filter_enable,'partial'),('UI-06',shortcuts,'partial'),('ADB-08',capture_adb_review,'partial'),('LIVE-06',capture_review,'partial'),('PERF-03',live_tail,'partial'),('UI-12',scroll_review,'partial'),('UI-09',small_window,'partial'),('PERF-04',long_detail,'partial')]
         if args.large:cases += [('PERF-01',memory_rows,'partial'),('PERF-02',scrolling,'partial'),('E2E-03',live_history,'partial'),('PERF-05',rapidly_filter,'partial')]
         with sync_playwright() as pw:
             browser=pw.chromium.launch(executable_path=args.chromium,args=['--no-sandbox','--disable-dev-shm-usage'])

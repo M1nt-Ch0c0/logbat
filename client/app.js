@@ -507,24 +507,15 @@ function renderStatus() {
   const count = current?.selections[lastPane].size;
   const live = current && !current.files.every((f) => f.id);
   const source = live ? window.logbatCapture?.statusLabel() : '本地文件';
-  $('footLeft').innerHTML = current
+  const left = current
     ? '<span class="statusDot"></span>' +
       escapeHTML(source) +
       button(formats.find(([id]) => id === current.format)?.[1] || '格式', 'format', 'Braces', 'subtle')
     : '<span class="statusDot"></span>就绪';
-  $('footRight').innerHTML = current
+  const right = current
     ? (count > 1 ? '已选 ' + count.toLocaleString() + ' 行' : row ? '原行 ' + row.id.toLocaleString() : '') +
       (live
-        ? button(
-            current.follow
-              ? '跟随最新'
-              : current.unseen
-                ? '查看新增 ' + current.unseen.toLocaleString() + ' 行'
-                : '回到末尾',
-            'follow',
-            'ArrowDown',
-            'subtle',
-          )
+        ? '<button class="subtle" data-do="follow">' + icon('ArrowDown') + '<span></span></button>'
         : '') +
       '<button class="subtle" data-do="wrap" aria-pressed="' +
       prefs.wrap +
@@ -533,6 +524,25 @@ function renderStatus() {
       '自动换行</button>' +
       button('显示列', 'columns', 'Table2', 'subtle')
     : button('快捷键', 'help', 'Keyboard', 'subtle');
+  for (const [node, html] of [
+    [$('footLeft'), left],
+    [$('footRight'), right],
+  ]) {
+    if (node.lastMarkup === html) continue;
+    node.innerHTML = html;
+    node.lastMarkup = html;
+  }
+  if (live) {
+    const follow = $('footRight').querySelector('[data-do=follow]');
+    const label = current.follow
+      ? '跟随最新'
+      : current.unseen
+        ? '查看新增 ' + current.unseen.toLocaleString() + ' 行'
+        : '回到末尾';
+    if (follow.lastChild.textContent !== label) follow.lastChild.textContent = label;
+    follow.setAttribute('aria-pressed', String(current.follow));
+    follow.title = current.follow ? '暂停跟随' : '跳到末尾并跟随最新日志';
+  }
   const locate = document.querySelector('.paneHead [data-do=locate]');
   if (locate) locate.disabled = !current?.selection.filtered;
   const bookmark = $('toolgroups').querySelector('[data-do=bookmark]');
@@ -766,6 +776,7 @@ function paintField(text, field, ranges, paints) {
 // needs decoration, even when a previous job is still running.
 class PagePainter {
   submit(records, rules, apply) {
+    this.next?.apply(null);
     this.next = { records, rules, apply };
     if (!this.busy) this.run();
   }
@@ -782,8 +793,10 @@ class PagePainter {
         this.worker.terminate();
         this.worker = null;
       }
-      if (this.next) this.run();
-      else if (ranges) apply(ranges);
+      if (this.next) {
+        apply(null);
+        this.run();
+      } else apply(ranges);
     };
     this.timer = setTimeout(() => finish(null), 500);
     this.worker.onmessage = (e) => finish(e.data);
@@ -817,9 +830,35 @@ class LogPane {
     this.root.innerHTML = `<div class="paneHead">${icon(kind === 'full' ? 'AlignLeft' : 'ListFilter')}<strong>${kind === 'full' ? '全文' : title}</strong><span class="count">${this.count.toLocaleString()}</span><small></small>${tools}</div><div class="scroll" data-scroll="${kind}" tabindex="0"><table class="logtable"><colgroup></colgroup><thead></thead><tbody></tbody></table></div>`;
     this.scroller = this.root.querySelector('.scroll');
     this.body = this.root.querySelector('tbody');
-    this.root.style.setProperty('--gutter', Math.max(55, String(doc.total).length * 7 + 29) + 'px');
+    this.table = this.root.querySelector('table');
+    this.gutter = Math.max(doc.files.every((f) => f.id) ? 55 : 76, String(doc.total).length * 7 + 29);
+    this.table.addEventListener('pointerdown', (e) => this.dragColumn(e));
+    this.table.addEventListener('dblclick', (e) => {
+      if (e.target.matches('.colGrip')) this.resizeColumn(Number(e.target.dataset.column), null, true);
+    });
+    this.table.addEventListener('keydown', (e) => {
+      if (!e.target.matches('.colGrip') || !['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 8);
+      this.resizeColumn(
+        Number(e.target.dataset.column),
+        e.key === 'Home' ? null : e.target.parentElement.offsetWidth + delta,
+        true,
+      );
+    });
     this.setColumns(rowColumns());
     this.scroller.addEventListener('scroll', () => {
+      // Dragging the native scrollbar or pressing Page Up bypasses wheel.
+      const sc = this.scroller;
+      if (
+        this.doc.follow &&
+        sc.scrollTop < this.pinnedTop - 1 &&
+        sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1
+      ) {
+        this.doc.follow = false;
+        renderStatus();
+      }
       if (!this.raf)
         this.raf = requestAnimationFrame(() => {
           this.raf = 0;
@@ -830,36 +869,117 @@ class LogPane {
     this.scroller.addEventListener('pointerdown', (e) => beginSelection(this, e));
     this.resize = new ResizeObserver(() => {
       if (this.dead) return;
+      this.updateGrips();
       if (prefs.wrap && this.records?.length && this.measuredWidth !== this.scroller.clientWidth)
         this.positionSpacers();
+      if (this.doc.follow) this.pinTail();
       this.requestPage();
     });
   }
   setColumns(fields) {
     this.columns = [['id', '原行'], ...fields];
-    const table = this.root.querySelector('table');
-    let minWidth, wrapColumns;
-    if (fields[0]?.[0] === 'raw') {
-      minWidth = '100%';
-      wrapColumns = 72;
-    } else if (fields.some(([field]) => field.startsWith('field'))) {
-      minWidth = Math.max(380, fields.length * 100) + 'px';
-      wrapColumns = fields.length * 72;
-    } else {
-      // Leave the message a readable width even at the minimum split.
-      wrapColumns = 42 + 72 + (prefs.time ? 90 : 0) + (prefs.pid ? 48 : 0) + (prefs.tag ? 50 : 0);
-      const width = 220 + (prefs.pid ? 65 : 0) + (prefs.tag ? 82 : 0);
-      minWidth = prefs.time ? `calc(${width + 20}px + 13ch)` : width + 'px';
-    }
-    table.style.setProperty('--table-width', minWidth);
-    table.style.setProperty('--wrap-columns', wrapColumns + 'px');
-    this.root.querySelector('colgroup').innerHTML = this.columns
+    const widths = {
+      id: this.gutter + 'px',
+      time: 'calc(12ch + 20px)',
+      lv: '42px',
+      tag: 'clamp(72px, 16cqw, 180px)',
+      pid: '65px',
+    };
+    // All preceding columns have stable boundaries. The last column takes the
+    // remaining space and can extend the horizontal scroll range independently.
+    this.sizes = this.columns.slice(0, -1).map(([field, label]) => ({
+      key: this.kind + ':' + field + (field.startsWith('field') ? ':' + label : ''),
+      fallback: widths[field] || '104px',
+      min: field === 'id' ? 46 : 36,
+    }));
+    this.table.querySelector('colgroup').innerHTML = this.columns
       .map(([field]) => `<col class="col-${field}">`)
       .join('');
-    this.root.querySelector('thead').innerHTML =
+    this.table.querySelector('thead').innerHTML =
       '<tr>' +
-      this.columns.map(([field, text]) => `<th class="head-${field}">${escapeHTML(text)}</th>`).join('') +
+      this.columns
+        .map(([field, text], i) => {
+          const grip = this.sizes[i]
+            ? `<span class="colGrip" data-column="${i}" tabindex="0" role="separator" aria-orientation="vertical" aria-label="${escapeHTML(text)}列宽" aria-valuemin="${this.sizes[i].min}" aria-valuemax="1600" title="拖动调整列宽，双击恢复默认"></span>`
+            : '';
+          return `<th class="head-${field}"><span class="colLabel">${escapeHTML(text)}</span>${grip}</th>`;
+        })
+        .join('') +
       '</tr>';
+    this.applyWidths();
+  }
+  applyWidths() {
+    const cols = this.table.querySelectorAll('col');
+    const widths = this.sizes.map(({ key, min, fallback }, i) => {
+      const value = prefs.widths?.[key];
+      const width = Number.isFinite(value) ? Math.max(min, Math.min(1600, value)) + 'px' : fallback;
+      cols[i].style.width = width;
+      return width;
+    });
+    this.table.style.setProperty('--metadata', 'calc(' + widths.join(' + ') + ')');
+  }
+  updateGrips() {
+    for (const el of this.table.querySelectorAll('.colGrip'))
+      el.setAttribute('aria-valuenow', el.parentElement.offsetWidth);
+  }
+  resizeColumn(index, width, save) {
+    if (this.dead) return;
+    const { key, min } = this.sizes[index];
+    const anchor = this.readingAnchor();
+    prefs.widths ??= {};
+    if (width == null) delete prefs.widths[key];
+    else prefs.widths[key] = Math.max(min, Math.min(1600, Math.round(width)));
+    this.applyWidths();
+    if (prefs.wrap && this.records?.length) {
+      this.measuredWidth = null;
+      this.positionSpacers(this.scroller.scrollTop, anchor);
+    }
+    if (this.doc.follow) this.pinTail();
+    this.updateGrips();
+    if (save) persist('prefs', prefs);
+  }
+  dragColumn(event) {
+    const grip = event.target;
+    if (!grip.matches('.colGrip') || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    const index = Number(grip.dataset.column);
+    const initial = grip.parentElement.offsetWidth;
+    let frame = 0,
+      delta = 0,
+      moved = false;
+    const move = (e) => {
+      if (e.pointerId !== event.pointerId) return;
+      delta = e.clientX - event.clientX;
+      moved ||= Math.abs(delta) >= 2;
+      if (!moved || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        this.resizeColumn(index, initial + delta);
+      });
+    };
+    const finish = (e) => {
+      if (e.pointerId !== event.pointerId) return;
+      cancelAnimationFrame(frame);
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('lostpointercapture', finish);
+      grip.classList.remove('dragging');
+      if (moved) this.resizeColumn(index, initial + delta, true);
+    };
+    grip.setPointerCapture(event.pointerId);
+    grip.classList.add('dragging');
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', finish);
+  }
+  measureMessage() {
+    if (prefs.wrap) return;
+    let width = 86;
+    for (const text of this.body.querySelectorAll('.lineText'))
+      width = Math.max(width, text.offsetWidth + 14);
+    // Keep a stable range when following alternating long and short messages.
+    if (this.doc.follow) width = Math.max(width, this.messageWidth || 0);
+    if (width === this.messageWidth) return;
+    this.messageWidth = width;
+    this.table.style.setProperty('--message-width', width + 'px');
   }
   syncFormatColumns(names) {
     if (prefs.raw || !names?.length || !(prefs.allCols || this.doc.format !== 'threadtime')) return;
@@ -931,6 +1051,8 @@ class LogPane {
     return { first, selected: visible ? selected : null, atEnd };
   }
   restoreAnchor(anchor) {
+    this.messageWidth = 0;
+    if (this.records?.length) this.measureMessage();
     this.layout = null;
     this.aim = null;
     if (this.records?.length) {
@@ -938,6 +1060,7 @@ class LogPane {
       else this.positionSpacers(this.anchorTop(anchor));
     } else if (this.loading) this.body.innerHTML = this.spacer(this.physicalHeight);
     this.scroller.scrollTop = this.anchorTop(anchor);
+    if (this.doc.follow) this.pinTail();
     this.doc.scroll[this.kind] = this.firstVisible();
     this.requestPage();
   }
@@ -978,6 +1101,16 @@ class LogPane {
       } else this.setSpacers(this.renderedStart * this.pitch, remaining * this.pitch);
       return;
     }
+    if (this.doc.follow && this.renderedStart + this.records.length === this.count) {
+      // The mounted rows are full-height even when the rest of the file is
+      // compressed into MAX_SCROLL_HEIGHT. Keep all spare space above them.
+      const top = Math.max(0, this.physicalHeight - this.records.length * rowHeight());
+      if (this.displaySkip !== 0) {
+        this.displaySkip = 0;
+        this.drawRows(top, 0);
+      } else this.setSpacers(top, 0);
+      return;
+    }
     const first = Math.min(
         Math.max(0, this.count - this.viewportHeight / rowHeight()),
         scrollTop / this.pitch,
@@ -1006,7 +1139,9 @@ class LogPane {
   }
   mount(initialPages) {
     this.body.innerHTML = this.spacer(this.physicalHeight);
-    this.scroller.scrollTop = this.doc.follow ? this.physicalHeight : this.pixelAt(this.doc.scroll[this.kind]);
+    this.scroller.scrollTop = this.doc.follow
+      ? this.physicalHeight
+      : this.pixelAt(this.doc.scroll[this.kind]);
     this.resize.observe(this.scroller);
     this.requestPage(false, initialPages);
   }
@@ -1016,13 +1151,15 @@ class LogPane {
     cancelAnimationFrame(this.raf);
     this.resize.disconnect();
   }
-  navigate(offset) {
-    this.doc.scroll[this.kind] = Math.max(0, offset);
-    this.scroller.scrollTop = this.pixelAt(this.doc.scroll[this.kind]);
-    this.requestPage(true);
+  pinTail() {
+    if (!this.records?.length || this.renderedStart + this.records.length !== this.count) return;
+    this.scroller.scrollTop = this.scroller.scrollHeight;
+    this.pinnedTop = this.scroller.scrollTop;
+    this.doc.scroll[this.kind] = this.firstVisible();
   }
   async requestPage(force = false, initialPages) {
     if (this.dead) return;
+    const tail = this.doc.follow;
     const visible = Math.ceil(this.scroller.clientHeight / rowHeight());
     // Near the end a compressed spacer can fit more records than the viewport.
     // Include the final page when the scrollbar reaches the bottom.
@@ -1033,11 +1170,14 @@ class LogPane {
       else if (scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 1)
         first = Math.max(0, this.count - visible);
     }
-    const start = Math.floor(Math.max(0, first - 12) / PAGE_STEP) * PAGE_STEP;
+    let start = Math.floor(Math.max(0, first - 12) / PAGE_STEP) * PAGE_STEP;
     const wanted = Math.min(300, visible + PAGE_STEP + 20);
     // A shorter viewport, toolbar toggle or split drag can reuse the page.
     const covered = first + visible + 4 <= start + this.wanted || start + this.wanted >= this.count;
-    if (!force && start === this.start && covered) {
+    if (tail) {
+      if (!force && this.tailPage && this.wanted >= wanted) return;
+      start = Math.max(0, this.count - wanted);
+    } else if (!force && start === this.start && covered) {
       if (
         this.records?.length &&
         this.renderedStart === start &&
@@ -1053,6 +1193,7 @@ class LogPane {
       return;
     }
     this.loading = true;
+    this.tailPage = tail;
     this.start = start;
     this.wanted = wanted;
     try {
@@ -1060,7 +1201,8 @@ class LogPane {
         scope = this.kind === 'full' ? 'full' : filteredScope(doc),
         items = [];
       let next = start,
-        total = this.count;
+        total = this.count,
+        names;
       do {
         const limit = wanted - items.length;
         const key = next + ':' + limit;
@@ -1070,26 +1212,41 @@ class LogPane {
             session: doc.session,
             scope: initialPages ? 'full' : scope,
             start: next,
+            tail: tail && !items.length,
             limit,
           });
           initialPages?.set(key, request);
         }
         const page = await request;
         if (this.dead) return;
-        this.syncFormatColumns(page.columnNames);
-        total = page.total;
+        names = page.columnNames;
+        // If the byte limit splits a page, finish the original snapshot's
+        // range with ordinary offsets instead of chasing a moving end.
+        if (!tail || !items.length) total = page.total;
+        if (tail && !items.length) start = next = page.start;
         items.push(...page.rows);
         if (!page.rows.length || page.next <= next) break;
         next = page.next;
       } while (items.length < wanted && next < total);
-      // A newer live update already queued a read at the new tail.
-      if (this.forceNext) {
+      // Keep the previous frame intact while reading and highlighting. A
+      // slower read must still be presented when another poll is queued.
+      const paints = this.paintRules();
+      const ranges =
+        tail && items.length && paints.length
+          ? await new Promise((resolve) => this.painter.submit(items, paints, resolve))
+          : null;
+      if (this.dead) return;
+      if (tail !== doc.follow || (!tail && this.forceNext)) {
         this.start = -1;
+        this.tailPage = false;
+        this.pending = true;
         return;
       }
+      this.syncFormatColumns(names);
+      this.start = start;
       if (this.kind === 'full' && !doc.files.every((f) => f.id)) {
         doc.total = Math.max(doc.total, total);
-        total = doc.total;
+        if (!tail) total = doc.total;
       }
       if (this.kind === 'filtered' && !doc.onlyBooks && doc.bookmarks.size) {
         const extra = total - doc.matched;
@@ -1097,12 +1254,11 @@ class LogPane {
         this.root.querySelector('.paneHead small').textContent =
           extra > 0 ? `${doc.matched.toLocaleString()} 条匹配 · ${extra} 条书签` : '';
       }
-      const adjustTail = doc.follow && this.count !== total;
       if (this.count !== total) {
         this.count = total;
         this.root.querySelector('.count').textContent = total.toLocaleString();
       }
-      if (this.pending) {
+      if (!tail && this.pending) {
         const now = this.firstVisible();
         if (!prefs.wrap && (now < start || now >= start + wanted)) {
           this.start = -1;
@@ -1111,18 +1267,25 @@ class LogPane {
       }
       this.cache = new Map(items.map((row) => [Number(row.id), row]));
       this.records = items;
-      this.ranges = {};
+      if (!items.length) this.lastDraw = null;
+      this.paints = paints;
+      this.ranges = ranges || {};
       this.renderedStart = start;
       this.displaySkip = -1;
       if (items.length) {
         this.positionSpacers();
-        if (adjustTail) this.scroller.scrollTop = this.scroller.scrollHeight;
-        this.decorate();
+        if (tail) this.pinTail();
+        else this.decorate(paints);
       } else
         this.body.innerHTML = `<tr><td colspan="${this.columns.length}" class="empty">${!doc.total ? (doc.files.every((f) => f.id) ? '文件为空' : '等待日志…') : doc.onlyBooks ? '还没有书签' : '没有匹配行'}</td></tr>`;
     } catch (err) {
       if (this.dead) return;
       this.start = -1;
+      this.tailPage = false;
+      if (tail && this.records?.length) {
+        notify(err.message);
+        return;
+      }
       this.records = null;
       this.cache.clear();
       this.body.innerHTML = `<tr><td colspan="${this.columns.length}" class="empty">${escapeHTML(err.message)} ${button('重试', 'reloadPane:' + this.kind)}</td></tr>`;
@@ -1135,15 +1298,18 @@ class LogPane {
       }
     }
   }
-  decorate() {
-    const records = this.records;
-    if (!records?.length) return;
+  paintRules() {
     const paints = colors.filter((c) => c.on && c.pattern);
     for (const rule of this.doc.applied) {
       if (rule.on && !rule.exclude && rule.pattern) paints.push({ ...rule, style: 'match' });
     }
+    return paints;
+  }
+  decorate(paints = this.paintRules()) {
+    const records = this.records;
+    if (!records?.length) return;
     const show = (ranges) => {
-      if (this.dead || this.records !== records || this.paints !== paints) return;
+      if (!ranges || this.dead || this.records !== records || this.paints !== paints) return;
       this.ranges = ranges;
       this.displaySkip = -1;
       this.positionSpacers();
@@ -1156,45 +1322,68 @@ class LogPane {
     const items = this.records.slice(this.displaySkip),
       ranges = this.ranges;
     const selected = this.doc.selections[this.kind];
-    const html = items
-      .map((r, j) => {
-        const pos = this.renderedStart + this.displaySkip + j,
-          decorated = ranges[r.id],
-          rowColor = decorated?.$row;
-        return (
-          `<tr tabindex="-1" data-pane="${this.kind}"${r.truncated ? ' data-preview="true"' : ''} data-idx="${r.id}" data-pos="${pos}" class="${selected.has(pos) ? 'sel' : ''}" aria-selected="${selected.has(pos)}"${rowColor !== undefined ? ` style="background:color-mix(in srgb,${colorValues[this.paints[rowColor]?.color] || 'transparent'} 30%,var(--bg))"` : ''}>` +
-          this.columns
-            .map(([field]) => {
-              if (field === 'id') return `<td class="nm${r.bookmarked ? ' bookmarked' : ''}">${r.id}</td>`;
-              let text = String(r[field] ?? ''),
-                paintKey = field;
-              if (field.startsWith('field')) {
-                const index = Number(field.slice(5)),
-                  label = this.columns[index + 1][1].toLowerCase();
-                paintKey = { log: 'msg', message: 'msg', level: 'lv' }[label] || label;
-                const values = r.columns;
-                text =
-                  Array.isArray(values) && values.length === this.columns.length - 1
-                    ? values[index]
-                    : index === this.columns.length - 2
-                      ? r.raw
-                      : '';
-              }
-              if (field === 'lv')
-                return `<td><span class="level ${escapeHTML(text)}">${escapeHTML(text)}</span></td>`;
-              const badge =
-                ['raw', 'msg'].includes(field) ||
-                (field.startsWith('field') && Number(field.slice(5)) === this.columns.length - 2)
-                  ? processBadge(r)
-                  : '';
-              return `<td class="${field === 'time' ? 'tm' : field === 'tag' ? 'tagcol' : 'msg'}">${badge}${paintField(text, paintKey, decorated, this.paints)}</td>`;
-            })
-            .join('') +
-          '</tr>'
-        );
-      })
-      .join('');
-    this.body.innerHTML = this.spacer(top) + html + this.spacer(bottom);
+    const html = items.map((r, j) => {
+      const pos = this.renderedStart + this.displaySkip + j,
+        decorated = ranges[r.id],
+        rowColor = decorated?.$row;
+      return (
+        `<tr tabindex="-1" data-pane="${this.kind}"${r.truncated ? ' data-preview="true"' : ''} data-idx="${r.id}" data-pos="${pos}" class="${selected.has(pos) ? 'sel' : ''}" aria-selected="${selected.has(pos)}"${rowColor !== undefined ? ` style="background:color-mix(in srgb,${colorValues[this.paints[rowColor]?.color] || 'transparent'} 30%,var(--bg))"` : ''}>` +
+        this.columns
+          .map(([field]) => {
+            if (field === 'id') return `<td class="nm${r.bookmarked ? ' bookmarked' : ''}">${r.id}</td>`;
+            let text = String(r[field] ?? ''),
+              paintKey = field;
+            if (field.startsWith('field')) {
+              const index = Number(field.slice(5)),
+                label = this.columns[index + 1][1].toLowerCase();
+              paintKey = { log: 'msg', message: 'msg', level: 'lv' }[label] || label;
+              const values = r.columns;
+              text =
+                Array.isArray(values) && values.length === this.columns.length - 1
+                  ? values[index]
+                  : index === this.columns.length - 2
+                    ? r.raw
+                    : '';
+            }
+            if (field === 'lv')
+              return `<td><span class="level ${escapeHTML(text)}">${escapeHTML(text)}</span></td>`;
+            const badge =
+              ['raw', 'msg'].includes(field) ||
+              (field.startsWith('field') && Number(field.slice(5)) === this.columns.length - 2)
+                ? processBadge(r)
+                : '';
+            const content = badge + paintField(text, paintKey, decorated, this.paints);
+            if (field === this.columns.at(-1)[0])
+              return `<td class="msg"><span class="lineText">${content}</span></td>`;
+            const css = field === 'time' ? 'tm' : field === 'tag' ? 'tagcol' : 'msg';
+            return `<td class="${css}" title="${escapeHTML(text)}">${content}</td>`;
+          })
+          .join('') +
+        '</tr>'
+      );
+    });
+    // Most capture ticks only shift a few rows. Retain identical nodes,
+    // including their highlights, instead of replacing the whole table.
+    const start = this.renderedStart + this.displaySkip;
+    const previous = this.lastDraw;
+    const shift = previous ? start - previous.start : -1;
+    const overlap = previous ? previous.html.length - shift : 0;
+    if (
+      this.doc.follow &&
+      shift >= 0 &&
+      overlap > 0 &&
+      overlap <= html.length &&
+      html.slice(0, overlap).every((value, i) => value === previous.html[i + shift])
+    ) {
+      for (let i = 0; i < shift; i++) this.body.children[1].remove();
+      if (overlap < html.length)
+        this.body.lastElementChild.insertAdjacentHTML('beforebegin', html.slice(overlap).join(''));
+      this.setSpacers(top, bottom);
+    } else {
+      this.body.innerHTML = this.spacer(top) + html.join('') + this.spacer(bottom);
+    }
+    this.lastDraw = this.doc.follow ? { start, html } : null;
+    this.measureMessage();
   }
 }
 function refreshResults(doc) {
@@ -1410,6 +1599,7 @@ function beginSelection(p, event) {
   owner.defaultView.addEventListener('blur', finish);
 }
 function syncSelection(p) {
+  p.lastDraw = null;
   const map = p.doc.selections[p.kind];
   for (const node of p.body.querySelectorAll('[data-idx]')) {
     const on = map.has(Number(node.dataset.pos));
@@ -2488,7 +2678,10 @@ async function command(name) {
       doc.follow = !doc.follow;
       if (doc.follow) {
         doc.unseen = 0;
-        for (const p of panelViews) p.navigate(Math.max(0, p.count - 1));
+        for (const p of panelViews) {
+          p.aim = null;
+          p.requestPage(true);
+        }
       }
       renderStatus();
       break;
@@ -2824,6 +3017,8 @@ window.logbatClient = {
   icon,
   escapeHTML,
   activeSession: () => current?.session ?? null,
+  following: (session) =>
+    current?.session === session && current.follow && !document.hidden && panelViews.every((p) => !p.loading),
   renderStatus,
   captureFormat(session, format) {
     const doc = documents.find((d) => d.session === session);
@@ -2858,21 +3053,28 @@ window.logbatClient = {
     doc.matched = matched;
     if (doc === current) {
       for (const p of panelViews) {
-        const oldCount = p.count,
-          first = p.positionAt(p.scroller.scrollTop);
-        // Appending rows does not change which existing bookmarks lie outside
-        // the filter. The next page confirms the merged count.
-        const n = p.kind === 'full' ? total : doc.onlyBooks ? doc.bookmarks.size : matched + (p.extraBookmarks || 0);
-        const history = !doc.follow && p.records?.length && p.renderedStart + p.records.length < oldCount;
-        p.count = n;
-        p.root.querySelector('.count').textContent = n.toLocaleString();
+        // Keep the displayed count, rows and scroll range on one revision.
+        const n =
+          p.kind === 'full' ? total : doc.onlyBooks ? doc.bookmarks.size : matched + (p.extraBookmarks || 0);
+        if (p.kind === 'filtered' && p.records && n === p.count && (!n || doc.onlyBooks)) {
+          if (!n && total && p.body.querySelector('.empty')?.textContent === '等待日志…')
+            p.body.querySelector('.empty').textContent = doc.onlyBooks ? '还没有书签' : '没有匹配行';
+          continue;
+        }
         if (doc.follow) {
-          p.body.insertAdjacentHTML('beforeend', p.spacer(Math.max(0, n - oldCount) * p.pitch));
-          p.navigate(Math.max(0, n - 1));
-        } else if (history) {
-          p.scroller.scrollTop = p.pixelAt(first);
-          p.positionSpacers();
-        } else p.requestPage(true);
+          p.requestPage(true);
+        } else if (p.records?.length && n > p.count) {
+          // Rebase the same logical first row before the compressed scrollbar
+          // changes scale. This also applies when the reader paused at the end.
+          const first = p.positionAt(p.scroller.scrollTop);
+          const wasLastPage = p.renderedStart + p.records.length >= p.count;
+          p.count = n;
+          p.root.querySelector('.count').textContent = n.toLocaleString();
+          const top = p.pixelAt(first);
+          p.positionSpacers(top);
+          p.scroller.scrollTop = top;
+          if (wasLastPage) p.requestPage(true);
+        } else if (!p.records?.length || p.renderedStart + p.records.length >= p.count) p.requestPage(true);
       }
       renderStatus();
     }

@@ -12,6 +12,46 @@ import time
 import zipfile
 
 
+def exercise_tail(window, wait_for, report):
+    """Check actual WebView geometry beyond the virtual scroll-height cap."""
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "tail.log"
+        source.write_bytes(b"01-02 10:00:00.000  101  11 I Net   : ok\n" * 455417)
+        window.run_js("document.querySelector('[data-do=wrap]').click()")
+        window.run_js("window.logbatClient.nativeCommand('followfile')")
+        wait_for("!!document.querySelector('#livePath')")
+        window.run_js("document.querySelector('#livePath').value=" + json.dumps(str(source)) +
+                      ";document.querySelector('[data-capture=start]').click()")
+        wait_for("!!document.querySelector('[data-do=follow]')")
+        window.run_js("""window.checkTail = (last) => {
+            const sc = document.querySelector('[data-scroll=full]');
+            const row = sc.querySelector('tr[data-idx="'+last+'"]');
+            const first = sc.querySelector('tr[data-pos]');
+            return !!row && Math.abs(sc.scrollHeight-sc.scrollTop-sc.clientHeight) <= 2 &&
+              first.getBoundingClientRect().top <= sc.querySelector('th').getBoundingClientRect().bottom + 2 &&
+              Math.abs(row.getBoundingClientRect().bottom - sc.getBoundingClientRect().top - sc.clientHeight) <= 2;
+        }; void 0""")
+        wait_for("window.checkTail(455416)")
+        header = "document.querySelector('[data-scroll=full] th:last-child').getBoundingClientRect().left"
+        origin = window.run_js(header)
+        window.run_js("document.querySelector('[data-do=follow]').click()")
+        with source.open("ab") as out:
+            out.write((b"01-02 10:00:00.000  101  11 I DeviceNetworkServiceLongTag : " + b"x"*400 + b"\n")*350)
+        wait_for("document.querySelector('[data-do=follow]').textContent.includes('350')")
+        window.run_js("document.querySelector('[data-do=follow]').click()")
+        wait_for("window.checkTail(455766)")
+        if abs(window.run_js(header) - origin) > 1:
+            raise RuntimeError("Message column moved during tail refresh")
+        window.run_js("document.querySelector('[data-do=wrap]').click()")
+        with source.open("ab") as out:
+            out.write(b"01-02 10:00:00.000  101  11 I Net   : end\n"*60)
+        wait_for("window.checkTail(455826)")
+        report["tailRows"] = 455827
+        window.run_js("window.logbatClient.nativeCommand('stop')")
+        wait_for("!!document.querySelector('[data-capture=restart]')")
+        window.run_js("document.querySelector('[data-capture=dismiss]').click()")
+
+
 def exercise_window(webview, report):
     window = None
     try:
@@ -74,6 +114,7 @@ def exercise_window(webview, report):
         wait_for("""document.querySelectorAll('tr[data-pane=filtered]').length === 1 &&
             document.querySelector('tr[data-pane=filtered]').dataset.idx === '1' &&
             document.querySelector('tr[data-pane=filtered]').textContent.includes('网络 timeout')""")
+        exercise_tail(window, wait_for, report)
         if getattr(sys, "frozen", False):
             import capture
             program = capture.resolve_adb("adb")
