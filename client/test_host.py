@@ -46,6 +46,41 @@ class HostTest(unittest.TestCase):
     def api(self, op, **fields):
         return json.loads(self.request("/api", json.dumps(dict(fields, op=op)).encode()))
 
+    def test_bundled_adb_and_explicit_override(self):
+        import capture
+        bundled = self.workspace.directory / "内置 ADB" / "adb"
+        with patch("capture.bundled_adb", return_value=bundled):
+            self.assertTrue(self.api("captureConfig")["bundledAdb"])
+            with self.assertRaisesRegex(ValueError, "内置 ADB 缺失"):
+                capture.resolve_adb("adb")
+            bundled.parent.mkdir()
+            bundled.touch()
+            with patch("capture.devices", return_value=[]) as devices:
+                self.api("devices", adbPath="adb")
+                devices.assert_called_once_with(str(bundled))
+                custom = str(self.workspace.directory / "other adb")
+                self.api("prefsSet", key="adbPath", value=custom)
+                self.api("devices", adbPath=custom)
+                devices.assert_called_with(custom)
+                with self.assertRaises(HTTPError):
+                    self.api("devices", adbPath="adb")
+                self.api("prefsSet", key="adbPath", value="adb")
+                self.api("devices", adbPath="adb")
+                devices.assert_called_with(str(bundled))
+            with patch("capture.devices", return_value=[{"serial": "usb", "state": "device"}]):
+                request, _ = capture.start_request(
+                    {"kind": "adb", "serial": "usb", "linesPerPart": 0},
+                    self.workspace.capture_dir, capture.resolve_adb("adb"))
+                self.assertEqual(request["program"], str(bundled))
+                self.assertEqual(request["args"], ["-s", "usb", "logcat", "-v", "threadtime"])
+
+    def test_platform_tools_rejects_unverified_archives(self):
+        from bundle_adb import stage_adb
+        archive = self.workspace.directory / "invalid.zip"
+        archive.write_bytes(b"unverified")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            stage_adb("darwin", self.workspace.directory / "out", archive)
+
     def test_asset_types_ignore_system_file_associations(self):
         with patch("mimetypes.guess_type", return_value=("text/plain", None)):
             for path, mime in [("/", "text/html"), ("/app.js", "text/javascript"),

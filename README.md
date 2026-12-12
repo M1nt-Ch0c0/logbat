@@ -2,7 +2,13 @@
 
 Logbat 是一款桌面日志查看器。可同时查看筛选结果与全文，跟随本地文件，或通过 ADB 读取 Android 设备日志。
 
-## Preview 1
+## 桌面开发版
+
+- macOS 打开 `Logbat.dmg`，将应用拖入「应用程序」。菜单位于系统菜单栏，顶部工具栏可打开文件、采集设备日志和切换紧凑模式。
+- Windows 完整解压 `Logbat-Windows.zip` 后运行 `Logbat.exe`。请保留同目录下的依赖。应用使用系统 WebView2 Runtime。
+- 两个平台的新版包内置 ADB。连接 Android 设备并允许 USB 调试后，打开「设备采集」。如需切换 ADB，在「高级设置」中填写路径并刷新。「恢复默认」可切回内置版本。部分 Windows 设备需要厂商 USB 驱动。
+
+## 已发布的 Preview 1
 
 从 [GitHub Releases](https://github.com/M1nt-Ch0c0/logbat/releases/tag/v0.1.0-preview.1) 下载对应系统的压缩包。Windows 解压整个目录后启动 `Logbat.exe`，保留同目录下的依赖。macOS 解压后将 `Logbat.app` 拖到“应用程序”。预览包未使用发行证书签名，未做 Apple 公证。
 
@@ -37,6 +43,8 @@ macOS 和 Windows 也提供系统 WebView 启动入口：
 python -m pip install -r client/desktop-requirements.txt
 python client/serve.py --desktop
 ```
+
+在 macOS 或 Windows 上运行 `python client/build_bundle.py` 可构建对应平台的桌面包。需先安装 PyInstaller 并完成上面的 Rust release 构建。构建脚本从 Google 下载固定版本的 Platform-Tools 37.0.3，校验 SHA-256 后仅包含 ADB、所需 USB 库和声明文件。可通过 `LOGBAT_PLATFORM_TOOLS_ZIP` 指定相同版本的本地归档。源码启动仍使用系统 ADB。
 
 客户端实现、静态 UX 原型与实际测试记录分别见 [客户端](client/)、[交互设计稿](design/client-workbench.html) 和 [验收场景](acceptance/README.md)。
 

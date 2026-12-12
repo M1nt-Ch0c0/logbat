@@ -113,7 +113,8 @@ def run_host():
         serve()
         worker.join(timeout=5)
     except Exception as exc:
-        result.update(ok=False, error=str(exc))
+        import traceback
+        result.update(ok=False, error=str(exc), traceback=traceback.format_exc())
     report_path.write_text(json.dumps(result, ensure_ascii=True), encoding="utf-8")
     return 0 if result["ok"] else 1
 

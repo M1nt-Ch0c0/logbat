@@ -27,7 +27,9 @@ SPACE = ns.NSToolbarFlexibleSpaceItemIdentifier
 ORDER = ["open", "recent", "capture", SPACE, "compact", "theme", "settings"]
 
 
-class ToolbarDelegate(ns.NSObject, protocols=[objc.protocolNamed("NSToolbarDelegate"), objc.protocolNamed("NSMenuItemValidation")]):
+# Use AppKit's selector metadata. Explicit protocol conformance compares
+# arm64 C bool and PyObjC's normalized BOOL encoding as different types.
+class ToolbarDelegate(ns.NSObject):
     def toolbarAllowedItemIdentifiers_(self, toolbar):
         return ORDER
 
@@ -42,11 +44,11 @@ class ToolbarDelegate(ns.NSObject, protocols=[objc.protocolNamed("NSToolbarDeleg
         item.setAction_("performCommand:")
         item.setAutovalidates_(False)
         self.items[key] = item
-        self.setIcon_label_symbol_(item, *ACTIONS[key])
+        self.set_icon(item, *ACTIONS[key])
         return item
 
     @objc.python_method
-    def setIcon_label_symbol_(self, item, label, symbol):
+    def set_icon(self, item, label, symbol):
         item.setLabel_(label)
         item.setToolTip_(label)
         if hasattr(ns.NSImage, "imageWithSystemSymbolName_accessibilityDescription_"):
@@ -67,7 +69,7 @@ class MacWindow:
     def __init__(self, window, prefs):
         self.window = window
         self.prefs = prefs
-        self.menu_items = {}
+
 
     def create_toolbar(self):
         win = self.window.native
@@ -116,7 +118,6 @@ class MacWindow:
                     item.setKeyEquivalentModifierMask_(ns.NSEventModifierFlagCommand | ns.NSEventModifierFlagShift)
                 item.setRepresentedObject_(cmd)
                 item.setTarget_(self.delegate)
-                self.menu_items[cmd] = item
             if name == "视图":
                 menu.addItem_(ns.NSMenuItem.separatorItem())
                 full = menu.addItemWithTitle_action_keyEquivalent_("进入全屏幕", "toggleFullScreen:", "f")
@@ -144,7 +145,7 @@ class MacWindow:
              "text.justify" if state.get("compact") else "text.alignleft"),
         ]:
             if key in self.delegate.items:
-                self.delegate.setIcon_label_symbol_(self.delegate.items[key], label, symbol)
+                self.delegate.set_icon(self.delegate.items[key], label, symbol)
         for item in self.delegate.items.values():
             item.setEnabled_(not state.get("modal"))
         self.delegate.disabled = set(state.get("disabled", []))

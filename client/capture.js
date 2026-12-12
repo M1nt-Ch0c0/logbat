@@ -49,8 +49,10 @@
     const body = '<div id="liveConfig" data-kind="'+kind+'">'+fields[kind]+'</div>';
     const cancel = kind==='adb' ? ui().button('取消','close') : '';
     ui().showDialog(titles[kind], body, cancel+actionButton('开始','start','primary'));
-    if(kind==='adb') el('adbProgram').dataset.saved=config.adbPath;
-    if(kind==='adb') await scanDevices();
+    if(kind==='adb'){
+      el('adbProgram').dataset.saved=config.adbPath;
+      await scanDevices();
+    }
   }
   function invalidateDevice() {
     validatedDevice=null;
@@ -77,6 +79,7 @@
       const labels = {unauthorized:'未授权', offline:'离线', recovery:'恢复模式'};
       el('liveSerial').innerHTML=result.devices.map(d=>'<option value="'+esc(d.serial)+'" '+(d.state==='device'?'':'disabled')+'>'+esc([d.model?.replaceAll("_"," "),d.serial,d.state==="device"?"":labels[d.state]||d.state].filter(Boolean).join(' · '))+'</option>').join('');
       const available=result.devices.find(d=>d.state==='device');
+      el('liveSerial').hidden = !available;
       if(!available){
         el('liveError').textContent=result.devices.some(d=>d.state==='unauthorized')
           ? '请解锁设备，允许 USB 调试。'
@@ -101,7 +104,15 @@
     try {
       const result=await ui().api('packages',{serial,adbPath:path});
       if(!current()) return;
-      el('livePackage').innerHTML='<option value="" selected>全部应用</option>'+result.packages.map(p=>'<option value="'+esc(p.name)+'">'+esc(p.name)+' · UID '+esc(p.uid)+esc((p.processes||[]).map(proc=>' · '+proc.name+' ('+proc.pid+')').join(''))+'</option>').join('');
+      const apps = el('livePackage');
+      const options = [new Option('全部应用', '', true, true)];
+      for (const pkg of result.packages) {
+        const option = new Option(pkg.name, pkg.name);
+        const processes = (pkg.processes || []).map(proc => proc.name + ' (' + proc.pid + ')');
+        option.title = [pkg.name, 'UID ' + pkg.uid, ...processes].join(' · ');
+        options.push(option);
+      }
+      apps.replaceChildren(...options);
       validatedDevice={input,path,serial};
       el('liveError').textContent=result.processError?'未读取到进程列表：'+result.processError:'';
       document.querySelector('[data-capture=start]').disabled=false;

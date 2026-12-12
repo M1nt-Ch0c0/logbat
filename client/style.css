@@ -1629,6 +1629,8 @@ body[data-desktop] #dlgFoot button {
   display: none;
 }
 .deviceOptions > label:last-child { gap: 6px; }
+#livePackage option { padding: 3px 6px; }
+#livePackage option:checked { background: var(--active); color: var(--ink); }
 .captureSettings {
   border-top: 1px solid var(--hair);
   margin-top: 12px;

@@ -11,7 +11,10 @@ def attach(window, workspace):
         chrome = MacWindow(window, prefs)
         window.events.before_show += chrome.create_toolbar
         window.events.loaded += chrome.install_menu
-        window.expose(chrome.update_chrome)
+        def update_chrome(state):
+            chrome.update_chrome(state)
+
+        window.expose(update_chrome)
     elif sys.platform == "win32":
         import ctypes
 
