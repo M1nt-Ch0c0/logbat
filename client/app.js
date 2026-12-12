@@ -323,6 +323,15 @@ function newDocument(files, backend) {
     find: null,
   };
 }
+// A page or filter can observe an append before the capture status poll.
+function updateTotal(doc, total) {
+  if (!doc.files.every((f) => f.id)) {
+    total = Math.max(total, doc.total);
+    if (!doc.follow) doc.unseen += total - doc.total;
+  }
+  doc.total = total;
+  return total;
+}
 function openBackend(files) {
   return api('open', { paths: files.map((f) => f.id), names: files.map((f) => f.path || f.name) });
 }
@@ -471,7 +480,7 @@ function applyRules(doc) {
       // paints, but never lose the last success if the next edit is invalid.
       doc.applied = rules;
       doc.appliedLevel = level;
-      doc.total = data.total;
+      updateTotal(doc, data.total);
       doc.matched = data.matched;
       doc.filterPendingDisplay = true;
       if (version === doc.filterVersion) {
@@ -1245,7 +1254,7 @@ class LogPane {
       this.syncFormatColumns(names);
       this.start = start;
       if (this.kind === 'full' && !doc.files.every((f) => f.id)) {
-        doc.total = Math.max(doc.total, total);
+        updateTotal(doc, total);
         if (!tail) total = doc.total;
       }
       if (this.kind === 'filtered' && !doc.onlyBooks && doc.bookmarks.size) {
@@ -3047,9 +3056,7 @@ window.logbatClient = {
   refresh(session, total, matched) {
     const doc = documents.find((d) => d.session === session);
     if (!doc || doc.closed) return;
-    total = Math.max(total, doc.total);
-    if (!doc.follow) doc.unseen += Math.max(0, total - doc.total);
-    doc.total = total;
+    total = updateTotal(doc, total);
     doc.matched = matched;
     if (doc === current) {
       for (const p of panelViews) {
@@ -3287,7 +3294,7 @@ async function importRecent(doc) {
       doc.applied = data.rules;
       doc.draft = structuredClone(data.rules);
       doc.bookmarks = new Set(data.bookmarks);
-      doc.total = data.total;
+      updateTotal(doc, data.total);
       doc.matched = data.matched;
       doc.onlyBooks = false;
       resetFilteredSelection(doc);

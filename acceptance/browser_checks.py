@@ -750,10 +750,27 @@ def live_tail(w):
         }""")
     anchor=first_visible()
     if not anchor:raise AssertionError('missing first visible row')
+    # Let a new filter see the appended rows before the next status poll.
+    p.evaluate("""n=>{
+        const request=window.logbatRequest;
+        window.logbatRequest=async(...args)=>{
+            const r=await request(...args);
+            if(JSON.parse(args[1].body).op==='captureStatus' && (await r.clone().json()).total===n){
+                window.logbatRequest=request;
+                await new Promise(resolve=>window.releaseStatus=resolve);
+            }
+            return r;
+        };
+    }""",n+1100)
     append(1100)
     n+=1100
+    p.wait_for_function("()=>!!window.releaseStatus")
+    w.condition("NoSuchTag",field="tag")
+    p.wait_for_function("()=>document.querySelector('[data-do=follow]').textContent.includes('1,100')")
+    p.evaluate("window.releaseStatus()")
     p.wait_for_function("n=>document.querySelector('[aria-label=全文上下文] .count').textContent.replaceAll(',','')===String(n)",arg=n)
     require(first_visible(),anchor)
+    require(p.locator('[data-do=follow]').inner_text().strip(),'查看新增 1,100 行')
     w.act('follow')
     at_end(n)
     sc.evaluate('s=>s.scrollTop-=4000')

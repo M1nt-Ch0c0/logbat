@@ -33,8 +33,10 @@ def exercise_tail(window, wait_for, report):
         }; void 0""")
         wait_for("window.checkTail(455416)")
         header = "document.querySelector('[data-scroll=full] th:last-child').getBoundingClientRect().left"
+        wait_for("document.querySelector('[data-do=follow]').getAttribute('aria-pressed') === 'true'")
         origin = window.run_js(header)
         window.run_js("document.querySelector('[data-do=follow]').click()")
+        wait_for("document.querySelector('[data-do=follow]').getAttribute('aria-pressed') === 'false'")
         with source.open("ab") as out:
             out.write((b"01-02 10:00:00.000  101  11 I DeviceNetworkServiceLongTag : " + b"x"*400 + b"\n")*350)
         wait_for("document.querySelector('[data-do=follow]').textContent.includes('350')")
@@ -68,7 +70,13 @@ def exercise_window(webview, report):
                 if window.run_js(f"({condition}) ? 'ready' : 'waiting'") == "ready":
                     return
                 time.sleep(0.1)
-            raise TimeoutError(condition)
+            status = window.run_js("""JSON.stringify({
+                footer: document.querySelector('#footRight')?.textContent,
+                source: document.querySelector('#footLeft')?.textContent,
+                counts: Array.from(document.querySelectorAll('.paneHead .count'), el => el.textContent),
+                last: document.querySelector('[data-scroll=full] tr[data-pos]:nth-last-child(2)')?.dataset.idx
+            })""")
+            raise TimeoutError(f"{condition} ({status})")
 
         wait_for("typeof window.logbatClient?.api === 'function'")
         window.run_js("""void window.logbatClient.api('prefsGet').then(prefs => {
