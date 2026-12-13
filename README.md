@@ -2,14 +2,16 @@
 
 Logbat 是一款桌面日志查看器。可同时查看筛选结果与全文，跟随本地文件，或通过 ADB 读取 Android 设备日志。
 
-## [下载 Preview 5](https://github.com/M1nt-Ch0c0/logbat/releases/tag/v0.1.0-preview.5)
+## [下载 Preview 6](https://github.com/M1nt-Ch0c0/logbat/releases/tag/v0.1.0-preview.6)
 
 - **macOS · Apple 芯片**　打开 `Logbat-macOS-arm64.dmg`，将应用拖入「应用程序」。也可解压同版本 ZIP。菜单位于系统菜单栏，顶部工具栏可打开文件、采集设备日志和切换紧凑模式。
 - **Windows x64**　完整解压 `Logbat-Windows-x64.zip` 后运行 `Logbat.exe`。请保留同目录下的依赖。应用使用系统 WebView2 Runtime。
 - 预览包未使用发行证书签名，未做 Apple 公证。可用发布页的 `SHA256SUMS.txt` 核对下载文件。
 - 两个平台均内置 ADB。连接 Android 设备并允许 USB 调试后，打开「设备采集」。如需切换 ADB，在「高级设置」中填写路径并刷新。「恢复默认」可切回内置版本。部分 Windows 设备需要厂商 USB 驱动。
 
-本版提速级别筛选、全文查找和分页，修复跨窗格复制、切换导出格式和多标签自动筛选。[同机 LogNote 对照与性能复跑](review/preview5/README.md) · [三项体验回归](acceptance/ux.md)
+Preview 6 加快了大日志正文导出，减少了滚动翻页时重复复制的文本。[百万行对照实测与复跑](review/preview6/README.md)
+
+Preview 5 的测试记录见[同机 LogNote 对照与性能复跑](review/preview5/README.md) · [三项体验回归](acceptance/ux.md)
 
 ## 阅读与采集
 

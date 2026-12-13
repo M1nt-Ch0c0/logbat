@@ -391,11 +391,13 @@ fn wire_row(snap: &Snapshot, cols: &[String], row: DisplayRow) -> Result<Value> 
         .display_level(&row)
         .map(|l| char::from(l).to_string())
         .unwrap_or_default();
-    Ok(
-        json!({"id":row.id.sequence,"time":at("Time").unwrap_or_default(),
+    let mut value = json!({"id":row.id.sequence,"time":at("Time").unwrap_or_default(),
         "pid":pid,"tid":at("TID").unwrap_or_default(),"lv":level,"tag":at("Tag").unwrap_or_default(),"process": row.process,
-        "msg":field(snap.message_column()).unwrap_or(&raw),"raw":raw,"bookmarked":row.bookmarked,"columns":row.columns}),
-    )
+        "msg":field(snap.message_column()).unwrap_or(&raw),"bookmarked":row.bookmarked});
+    // Move owned strings into the reply instead of cloning via to_value.
+    value["raw"] = Value::String(raw);
+    value["columns"] = Value::Array(row.columns.into_iter().map(Value::String).collect());
+    Ok(value)
 }
 fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize, tail: bool) -> Result<Value> {
     if !(1..=PAGE_ROWS).contains(&limit) {
@@ -409,7 +411,14 @@ fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize, tail: bool) -> 
     } else {
         start
     };
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(limit);
+    // Reuse scratch storage, still accounting for every JSON escape on the wire.
+    let mut scratch = Vec::new();
+    let mut encoded_len = |value: &Value| -> serde_json::Result<usize> {
+        scratch.clear();
+        serde_json::to_writer(&mut scratch, value)?;
+        Ok(scratch.len())
+    };
     let mut bytes = 0;
     const PREFIX_BYTES: usize = 4096;
     let end = pane.len().min(start.saturating_add(limit as u64));
@@ -431,7 +440,7 @@ fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize, tail: bool) -> 
             let text = String::from_utf8_lossy(&prefix);
             let value = json!({"id":id.sequence,"time":"","pid":"","tid":"","lv":"","tag":"","msg":text,"raw":text,
                 "bookmarked":bookmarked,"truncated":true,"byteLength":length});
-            let size = serde_json::to_vec(&value)?.len();
+            let size = encoded_len(&value)?;
             if !out.is_empty() && bytes + size > PAGE_BYTES * 2 + 4096 {
                 break;
             }
@@ -461,7 +470,7 @@ fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize, tail: bool) -> 
         };
         for row in rows {
             let val = wire_row(snap, &columns, row)?;
-            let n = serde_json::to_vec(&val)?.len();
+            let n = encoded_len(&val)?;
             if bytes + n > PAGE_BYTES * 2 + 4096 {
                 break;
             }
@@ -473,9 +482,10 @@ fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize, tail: bool) -> 
             break;
         }
     }
-    Ok(
-        json!({"ok":true,"total":pane.len(),"start":start,"next":pos,"rows":out,"columnNames":snap.settings().format.columns}),
-    )
+    let mut result = json!({"ok":true,"total":pane.len(),"start":start,"next":pos,
+        "columnNames":snap.settings().format.columns});
+    result["rows"] = Value::Array(out);
+    Ok(result)
 }
 fn export(
     snap: &Snapshot,

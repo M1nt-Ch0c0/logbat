@@ -483,6 +483,17 @@ fn disk_scans_obey_pane_order_cursor_and_bookmarks_after_eviction() {
             })
             .collect::<Vec<_>>();
         assert_eq!(pane.len() as usize, expected.len());
+        // The plain-text schema should export exactly the selected lines,
+        // without CR, after evicting rows and crossing index pages.
+        let wanted = expected
+            .iter()
+            .map(|i| format!("{i} {}\n", if i % 7 == 0 { "hit" } else { "-" }))
+            .collect::<String>();
+        for content in [ReadContent::Raw, ReadContent::Message] {
+            let mut actual = Vec::new();
+            pane.export_to(content, &mut actual).unwrap();
+            assert_eq!(actual, wanted.as_bytes(), "{scope:?} {content:?}");
+        }
         let pivot = expected.len() / 2;
         let cursor = RowId {
             session,

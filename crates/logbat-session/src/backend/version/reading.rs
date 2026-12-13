@@ -305,46 +305,51 @@ impl ReadPane<'_> {
         }
         let v = &self.snapshot.version;
         let mut reader = Reader::default();
-        for i in 0..self.len() {
-            let id = self.id_at(i).ok_or(Error::Stale)?;
-            let record = v.rows.at(id)?.ok_or(Error::Stale)?;
-            if content == ReadContent::Raw && v.is_separator(record.source) {
-                continue;
-            }
-            let mut write = |bytes: &[u8]| {
-                writer
-                    .write_all(bytes)
-                    .map_err(|e| Error::io("<writer>", e))
-            };
-            if content == ReadContent::Raw {
-                v.source(record.source)?
-                    .raw
-                    .visit(record.start, record.end, &mut write)?;
-            } else {
-                reader.with_line(v, record, |b| {
-                    let mut range = 0..b.len();
-                    let mut count = 0;
-                    v.visit_row_fields(record, b, |field| {
-                        if count == v.plan.message_column() {
-                            range = field;
+        // Reuse each index page for all selected rows, including spilled logs.
+        v.rows.scan(
+            0,
+            true,
+            self.scope,
+            |pos| self.id_at(pos),
+            |_, record| {
+                if content == ReadContent::Raw && v.is_separator(record.source) {
+                    return Ok(true);
+                }
+                let mut write = |bytes: &[u8]| {
+                    writer
+                        .write_all(bytes)
+                        .map_err(|e| Error::io("<writer>", e))
+                };
+                if content == ReadContent::Raw {
+                    v.source(record.source)?
+                        .raw
+                        .visit(record.start, record.end, &mut write)?;
+                } else {
+                    reader.with_line(v, record, |b| {
+                        let mut range = 0..b.len();
+                        let mut count = 0;
+                        v.visit_row_fields(record, b, |field| {
+                            if count == v.plan.message_column() {
+                                range = field;
+                            }
+                            count += 1;
+                        });
+                        if count != v.plan.settings.format.columns.len() {
+                            range = 0..b.len();
                         }
-                        count += 1;
-                    });
-                    if count != v.plan.settings.format.columns.len() {
-                        range = 0..b.len();
-                    }
-                    for chunk in b[range].utf8_chunks() {
-                        write(chunk.valid().as_bytes())?;
-                        if !chunk.invalid().is_empty() {
-                            write("�".as_bytes())?;
+                        for chunk in b[range].utf8_chunks() {
+                            write(chunk.valid().as_bytes())?;
+                            if !chunk.invalid().is_empty() {
+                                write("�".as_bytes())?;
+                            }
                         }
-                    }
-                    Ok(())
-                })?;
-            }
-            write(b"\n")?;
-        }
-        Ok(())
+                        Ok(())
+                    })?;
+                }
+                write(b"\n")?;
+                Ok(true)
+            },
+        )
     }
 }
 

@@ -124,6 +124,74 @@ fn desktop_protocol_isolates_tabs_and_preserves_export_bytes() {
     assert!(bridge.wait().unwrap().success());
 }
 
+#[test]
+fn desktop_pages_resume_at_the_first_unsent_row_after_json_expansion() {
+    // Less than 0.5 MiB of input exceeds the wire budget: NUL takes six
+    // bytes in JSON and each short row also appears in msg and columns.
+    const DENSE: usize = 116;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("escaped.log");
+    let exact = "\0".repeat(4096);
+    let mut input = b"outside tail\n".to_vec();
+    for _ in 0..DENSE {
+        input.extend_from_slice(exact.as_bytes());
+        input.push(b'\n');
+    }
+    // 4097 bytes, with an invalid interior byte and a valid scalar
+    // straddling the preview cutoff. The final line has no terminator.
+    let wide_id = DENSE + 1;
+    let total = wide_id + 2;
+    input.push(0xff);
+    input.extend_from_slice(&[b'x'; 4093]);
+    input.extend_from_slice("中\r\nafter".as_bytes());
+    fs::write(&path, input).unwrap();
+    let (mut rpc, mut bridge) = protocol();
+    let opened = rpc(json!({"op":"open","paths":[path]}));
+    assert_eq!(opened["total"], total);
+    let id = &opened["session"];
+    assert_eq!(
+        rpc(json!({"op":"bookmark","session":id,"id":wide_id,"on":true}))["ok"],
+        true
+    );
+    let mut start = 1;
+    for tail in [true, false] {
+        let request_start = if tail { 0 } else { start };
+        let page = rpc(json!({"op":"page","session":id,"scope":"full",
+            "start":request_start,"limit":total-1,"tail":tail}));
+        assert_eq!(page["ok"], true);
+        assert_eq!(page["start"], start);
+        assert_eq!(page["total"], total);
+        let rows = page["rows"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        for (offset, row) in rows.iter().enumerate() {
+            let seq = start + offset;
+            assert_eq!(row["id"], seq);
+            assert_eq!(row["bookmarked"], seq == wide_id);
+            if seq < wide_id {
+                assert!(row.get("truncated").is_none());
+                assert_eq!(row["raw"], exact);
+                assert_eq!(row["msg"], exact);
+                assert_eq!(row["columns"][6], exact);
+            } else if seq == wide_id {
+                assert_eq!(row["truncated"], true);
+                assert_eq!(row["byteLength"], 4097);
+                assert_eq!(row["raw"], format!("�{}", "x".repeat(4093)));
+                assert_eq!(row["msg"], row["raw"]);
+            } else {
+                assert_eq!(row["raw"], "after");
+            }
+        }
+        start += rows.len();
+        assert_eq!(page["next"], start);
+        if tail {
+            assert!(start < wide_id, "expected a split within the dense rows");
+        }
+    }
+    assert_eq!(start, total);
+    drop(rpc);
+    assert!(bridge.wait().unwrap().success());
+}
+
 fn wait_for_status(
     rpc: &mut dyn FnMut(Value) -> Value,
     session: &Value,
