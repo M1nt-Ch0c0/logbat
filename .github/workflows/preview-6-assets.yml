@@ -1,0 +1,44 @@
+name: Attach verified Logbat Preview 6 packages
+on:
+  push:
+    branches: [release/v0.1.0-preview.6]
+    paths: [.github/workflows/preview-6-assets.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_REPO: M1nt-Ch0c0/logbat
+      SOURCE: 15ed0d3186b64f0dc7bce868d2e8498741a37351
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49083676001
+          pattern: Logbat-*
+          merge-multiple: true
+          github-token: ${{ github.token }}
+      - name: Verify the two test runs and the three packages before adding to the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for run in 49083676019 49083676001; do
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$SOURCE" '
+              .head_sha == $sha and .conclusion == "success"'
+          done
+          mv Logbat-Windows.zip Logbat-Windows-x64.zip
+          mv Logbat-macOS.zip Logbat-macOS-arm64.zip
+          mv Logbat.dmg Logbat-macOS-arm64.dmg
+          cat > SHA256SUMS.txt <<'SUMS'
+          ec3321f685a7baa18d7f8ef20ab6280a8a15eafe2b2fbe6c536052f16954c14e  Logbat-Windows-x64.zip
+          858a7e9052f744c34e38d2a0ea1196b4e0aa38d421717bee984ed468ae8e50c2  Logbat-macOS-arm64.dmg
+          4807de914de1695927560f01f815de056e6a6913e9651bf072c7aa16214b8933  Logbat-macOS-arm64.zip
+          SUMS
+          sha256sum --check SHA256SUMS.txt
+          gh api "repos/$GH_REPO/releases/480191813" | jq -e --arg sha "$SOURCE" '
+            .draft and .prerelease and .tag_name == "v0.1.0-preview.6" and
+            .target_commitish == $sha and (.assets | length == 0)'
+          gh release upload v0.1.0-preview.6 Logbat-macOS-arm64.dmg Logbat-Windows-x64.zip Logbat-macOS-arm64.zip SHA256SUMS.txt
