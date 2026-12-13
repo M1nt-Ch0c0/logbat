@@ -310,6 +310,7 @@ function newDocument(files, backend) {
     selections: { full: new RowSelection(), filtered: new RowSelection() },
     follow: { full: live, filtered: live },
     unseen: { full: 0, filtered: 0 },
+    filteredTail: 0,
     format: 'threadtime',
     onlyBooks: false,
     bookmarks: new Set(),
@@ -451,6 +452,7 @@ async function closeSource(doc) {
 // Invalidate both the range and its active row when that mapping changes.
 function resetFilteredSelection(doc, resetScroll = true) {
   doc.unseen.filtered = 0;
+  doc.filteredTail = 0;
   doc.selection.filtered = null;
   doc.selections.filtered.clear();
   if (doc.find?.scope === 'filtered') doc.find = { ...doc.find, after: null };
@@ -1240,6 +1242,7 @@ class LogPane {
         items = [];
       let next = start,
         total = this.count,
+        matched,
         names;
       do {
         const limit = wanted - items.length;
@@ -1260,7 +1263,10 @@ class LogPane {
         names = page.columnNames;
         // If the byte limit splits a page, finish the original snapshot's
         // range with ordinary offsets instead of chasing a moving end.
-        if (!tail || !items.length) total = page.total;
+        if (!tail || !items.length) {
+          total = page.total;
+          matched = page.matched ?? (scope === 'filtered' ? total : doc.matched);
+        }
         if (tail && !items.length) start = next = page.start;
         items.push(...page.rows);
         if (!page.rows.length || page.next <= next) break;
@@ -1286,11 +1292,15 @@ class LogPane {
         updateTotal(doc, total);
         if (!tail) total = doc.total;
       }
+      // A tail read can show matches before the poll that reports them.
+      // Scrolling through older pages must not mark new matches as seen.
+      if (tail && this.kind === 'filtered' && !doc.onlyBooks && !doc.filterPendingDisplay)
+        doc.filteredTail = Math.max(doc.filteredTail, matched);
       if (this.kind === 'filtered' && !doc.onlyBooks && doc.bookmarks.size) {
-        const extra = total - doc.matched;
+        const extra = total - matched;
         this.extraBookmarks = Math.max(0, Math.min(doc.bookmarks.size, extra));
         this.root.querySelector('.paneHead small').textContent =
-          extra > 0 ? `${doc.matched.toLocaleString()} 条匹配 · ${extra} 条书签` : '';
+          extra > 0 ? `${matched.toLocaleString()} 条匹配 · ${extra} 条书签` : '';
       }
       if (this.count !== total) {
         this.count = total;
@@ -3089,7 +3099,7 @@ window.logbatClient = {
     if (!doc || doc.closed) return;
     total = updateTotal(doc, total);
     if (!doc.follow.filtered && !doc.onlyBooks)
-      doc.unseen.filtered += Math.max(0, matched - doc.matched);
+      doc.unseen.filtered += Math.max(0, matched - Math.max(doc.matched, doc.filteredTail));
     doc.matched = matched;
     if (doc === current) {
       for (const p of panelViews) {

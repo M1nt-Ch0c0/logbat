@@ -53,6 +53,7 @@ fn desktop_protocol_isolates_tabs_and_preserves_export_bytes() {
     );
     let page = rpc(json!({"op":"page","session":id,"scope":"withBookmarks","start":0,"limit":2}));
     assert_eq!(page["total"], 2, "{page}");
+    assert_eq!(page["matched"], 1, "{page}");
     assert_eq!(page["rows"][0]["msg"], "timeout reach");
     assert_eq!(page["rows"][1]["bookmarked"], true);
     assert_eq!(page["rows"][1]["id"], 2);

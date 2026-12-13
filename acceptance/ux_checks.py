@@ -84,6 +84,65 @@ def resume_filter(w):
     require(w.network['filter', 200], before + 1)
 
 
+def filtered_tail_before_poll(w):
+    # Hold a real capture response until both panes have already painted its rows.
+    p = w.p
+    path = w.data / 'delayed.log'
+    line = b'01-02 10:00:00.000  101  11 I Net   : include\n'
+    path.write_bytes(line * 400)
+    w.menu('采集', 'followfile')
+    p.locator('#livePath').fill(str(path))
+    p.locator('[data-capture=start]').click()
+    w.row(399).wait_for()
+    for start in [400, 630]:
+        if start == 630:
+            w.row(629, 'full').click()
+            w.act('bookmark')
+            w.row(629, 'full').locator('.bookmarked').wait_for()
+            w.act('follow')
+            w.condition('include')
+            p.wait_for_function("()=>document.querySelector('[aria-label=筛选结果] small').textContent.includes('629 条匹配')")
+        p.evaluate("""n=>{
+            const request = window.logbatRequest;
+            window.releaseStatus = null;
+            window.logbatRequest = async (...args)=>{
+                const r = await request(...args);
+                if (JSON.parse(args[1].body).op === 'captureStatus' && (await r.clone().json()).total === n) {
+                    window.logbatRequest = request;
+                    await new Promise(resolve => window.releaseStatus = resolve);
+                }
+                return r;
+            };
+        }""", start + 60)
+        with path.open('ab') as out:
+            out.write(line * 60)
+        p.wait_for_function('()=>!!window.releaseStatus')
+        w.menu('视图', 'rotate')
+        w.row(start + 59).wait_for()
+        p.locator('[data-scroll=filtered]').evaluate('s=>s.scrollTop-=4000')
+        p.wait_for_function("()=>document.querySelector('[data-do=follow]').textContent.startsWith('筛选')")
+        with path.open('ab') as out:
+            out.write(line * 169 + line.replace(b'include', b'other'))
+        p.evaluate("""n=>{
+            const refresh = window.logbatClient.refresh;
+            window.finalStatusSeen = false;
+            window.logbatClient.refresh = (...args)=>{
+                refresh(...args);
+                if (args[1] === n) {
+                    window.finalStatusSeen = true;
+                    window.logbatClient.refresh = refresh;
+                }
+            };
+            window.releaseStatus();
+        }""", start + 230)
+        p.wait_for_function('()=>window.finalStatusSeen')
+        w.row(start + 229, 'full').wait_for()
+        added = 170 if start == 400 else 169
+        require(p.locator('[data-do=follow]').inner_text(), f'筛选 · 查看新增 {added} 行')
+        w.act('follow')
+        w.row(start + 229 if start == 400 else start + 228).wait_for()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bridge', type=Path, default=ROOT / 'target/release/logbat-bridge')
@@ -95,7 +154,7 @@ def main():
         run([sys.executable, HERE / 'fixtures.py', 'prepare', data])
         browser = pw.chromium.launch(executable_path=args.chromium, args=['--disable-dev-shm-usage'])
         print('Chromium', browser.version)
-        for case in [export_scope, pane_focus, resume_filter]:
+        for case in [export_scope, pane_focus, resume_filter, filtered_tail_before_poll]:
             with host(args, temp, case.__name__) as url:
                 w = Window(browser, url, data)
                 try:

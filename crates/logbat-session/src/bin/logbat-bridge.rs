@@ -484,6 +484,10 @@ fn page(snap: &Snapshot, scope: Scope, start: u64, limit: usize, tail: bool) -> 
     }
     let mut result = json!({"ok":true,"total":pane.len(),"start":start,"next":pos,
         "columnNames":snap.settings().format.columns});
+    // The combined pane can include bookmarks outside the active filter.
+    if matches!(scope, Scope::WithBookmarks) {
+        result["matched"] = json!(snap.len(true));
+    }
     result["rows"] = Value::Array(out);
     Ok(result)
 }
