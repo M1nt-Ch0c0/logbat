@@ -13,7 +13,7 @@ python3 -m unittest discover -s client -p 'test_*.py'
 python3 acceptance/ux_checks.py
 ```
 
-[交互回归](../acceptance/ux_checks.py)检查导出范围、草稿和无效筛选提示、筛选响应延迟、窗格焦点、跨标签自动应用和跟随计数。[桌面构建工作流](../.github/workflows/client.yml)另在 macOS 和 Windows 解压安装包并启动原生窗口。
+[交互回归](../acceptance/ux_checks.py)检查导出范围、草稿和无效筛选提示、筛选响应延迟、窗格拖拽与焦点、跨标签自动应用和跟随计数。[桌面构建工作流](../.github/workflows/client.yml)另在 macOS 和 Windows 解压安装包并启动原生窗口，检查交换后能否继续跟随日志。
 
 ## 端到端
 

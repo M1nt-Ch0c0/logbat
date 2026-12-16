@@ -689,6 +689,39 @@ dialog.inlineFind[open] {
 .paneHead > .ic {
   color: var(--accent);
 }
+.panels:has(.splitHandle) .paneHead {
+  cursor: grab;
+  touch-action: none;
+}
+@container (min-width: 391px) {
+  .panels:has(.splitHandle) .paneHead::before {
+    content: '';
+    width: 10px;
+    height: 15px;
+    margin-left: -8px;
+    background: radial-gradient(circle, var(--faint) 1px, transparent 1.5px) 0 0 / 5px 5px;
+  }
+}
+.panels.draggingPane,
+.panels.draggingPane * {
+  cursor: grabbing;
+}
+.swapTarget {
+  position: relative;
+}
+.swapTarget::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.swapTarget .paneHead {
+  background: var(--pale);
+  color: var(--accent);
+}
 .paneHead strong {
   font-weight: 600;
   white-space: nowrap;

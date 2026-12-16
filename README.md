@@ -4,10 +4,10 @@
 
 ## 安装
 
-- **macOS（Apple 芯片）**　打开 [DMG](https://github.com/M1nt-Ch0c0/logbat/releases/download/v0.1.0-preview.7/Logbat-macOS-arm64.dmg)，将 Logbat 拖入「应用程序」。
-- **Windows x64**　完整解压 [ZIP](https://github.com/M1nt-Ch0c0/logbat/releases/download/v0.1.0-preview.7/Logbat-Windows-x64.zip)，运行目录中的 `Logbat.exe`。需要 WebView2 Runtime。
+- **macOS（Apple 芯片）**　打开 [DMG](https://github.com/M1nt-Ch0c0/logbat/releases/download/v0.1.0-preview.8/Logbat-macOS-arm64.dmg)，将 Logbat 拖入「应用程序」。
+- **Windows x64**　完整解压 [ZIP](https://github.com/M1nt-Ch0c0/logbat/releases/download/v0.1.0-preview.8/Logbat-Windows-x64.zip)，运行目录中的 `Logbat.exe`。需要 WebView2 Runtime。
 
-[Preview 7](https://github.com/M1nt-Ch0c0/logbat/releases/tag/v0.1.0-preview.7) 内置 ADB。安装包未签名，macOS 版未做 Apple 公证。可用 [SHA256SUMS.txt](https://github.com/M1nt-Ch0c0/logbat/releases/download/v0.1.0-preview.7/SHA256SUMS.txt) 校验下载文件。
+[Preview 8](https://github.com/M1nt-Ch0c0/logbat/releases/tag/v0.1.0-preview.8) 内置 ADB。安装包未签名，macOS 版未做 Apple 公证。可用 [SHA256SUMS.txt](https://github.com/M1nt-Ch0c0/logbat/releases/download/v0.1.0-preview.8/SHA256SUMS.txt) 校验下载文件。
 
 ## 从源码构建
 

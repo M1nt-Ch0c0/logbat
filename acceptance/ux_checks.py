@@ -116,6 +116,58 @@ def pane_focus(w):
     w.ids([3])
 
 
+def pane_drag(w):
+    p = w.p
+    (w.data / 'panes.log').write_bytes((w.data / 'six.log').read_bytes() * 100)
+    w.load('panes.log', 600)
+    w.condition('timeout')
+    p.locator('[aria-label=筛选结果] .count').filter(has_text='200').wait_for()
+    full = p.locator('[data-scroll=full]')
+    filtered = p.locator('[data-scroll=filtered]')
+    filtered.evaluate('s => s.scrollTop = 320')
+    full.evaluate('s => s.scrollTop = 1920')
+    w.row(72, 'full').click()
+    w.row(42).click()
+    before = [s.evaluate('s => s.scrollTop') for s in [filtered, full]]
+    require(all(before), True)
+    first = p.locator('.pane').first
+    second = p.locator('.pane').last
+
+    def drag(source, target, cancel=False):
+        a = source.locator('.paneHead strong').bounding_box()
+        b = target.bounding_box()
+        p.mouse.move(a['x'] + 5, a['y'] + 5)
+        p.mouse.down()
+        p.mouse.move(b['x'] + b['width'] / 2, b['y'] + b['height'] / 2, steps=5)
+        require(p.locator('.swapTarget').count(), int(source != target))
+        if cancel:
+            p.keyboard.press('Escape')
+        p.mouse.up()
+        require(p.locator('.draggingPane, .swapTarget').count(), 0)
+
+    drag(first, first)
+    drag(first, second, cancel=True)
+    require(first.get_attribute('aria-label'), '筛选结果')
+    drag(first, second)
+    require(full.bounding_box()['x'] < filtered.bounding_box()['x'], True)
+    require([s.evaluate('s => s.scrollTop') for s in [filtered, full]], before)
+    require(w.row(42).get_attribute('aria-selected'), 'true')
+    require(w.row(72, 'full').get_attribute('aria-selected'), 'true')
+    require(p.evaluate('document.activeElement.dataset.scroll'), 'filtered')
+    w.act('locate')
+    p.locator('tr[data-pane=full][data-idx="42"][aria-selected=true]').wait_for()
+    w.menu('视图', 'rotate')
+    drag(second, first)
+    require(filtered.bounding_box()['y'] < full.bounding_box()['y'], True)
+    w.menu('视图', 'swapPanes')
+    w.act('filtered')
+    drag(first, first)
+    require(full.count(), 0)
+    p.reload(wait_until='networkidle')
+    w.load()
+    require(first.get_attribute('aria-label'), '全文上下文')
+
+
 def resume_filter(w):
     w.load()
     w.condition('timeout')
@@ -211,7 +263,7 @@ def main():
         run([sys.executable, HERE / 'fixtures.py', 'prepare', data])
         browser = pw.chromium.launch(executable_path=args.chromium, args=['--disable-dev-shm-usage'])
         print('Chromium', browser.version)
-        for case in [export_scope, export_draft, export_pending, pane_focus, resume_filter, filtered_tail_before_poll]:
+        for case in [export_scope, export_draft, export_pending, pane_focus, pane_drag, resume_filter, filtered_tail_before_poll]:
             with host(args, temp, case.__name__) as url:
                 w = Window(browser, url, data)
                 try:

@@ -32,6 +32,11 @@ def exercise_tail(window, wait_for, report):
               Math.abs(row.getBoundingClientRect().bottom - sc.getBoundingClientRect().top - sc.clientHeight) <= 2;
         }; void 0""")
         wait_for("window.checkTail(455416)")
+        for first in ('full', 'filtered'):
+            window.run_js("window.logbatClient.nativeCommand('swapPanes')")
+            wait_for(f"document.querySelector('#panels > :first-child [data-scroll={first}]') && "
+                     "window.checkTail(455416) && window.checkTail(455416, 'filtered')")
+        report["paneSwap"] = True
         header = "document.querySelector('[data-scroll=full] th:last-child').getBoundingClientRect().left"
         wait_for("document.querySelector('[data-do=follow]').getAttribute('aria-pressed') === 'true'")
         origin = window.run_js(header)

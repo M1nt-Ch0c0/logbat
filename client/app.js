@@ -230,7 +230,6 @@ const narrowWindow = matchMedia('(max-width: 640px)');
 const sideBySide = { wide: true, narrow: false };
 const windowSize = () => narrowWindow.matches ? 'narrow' : 'wide';
 let mode = 'both',
-  swapped = false,
   splitPercent = 50,
   liveApply = true;
 let pendingOpen = null,
@@ -855,6 +854,8 @@ class LogPane {
     this.root.setAttribute('aria-label', title);
     this.root.innerHTML = `<div class="paneHead">${icon(kind === 'full' ? 'AlignLeft' : 'ListFilter')}<strong>${kind === 'full' ? '全文' : title}</strong><span class="count">${this.count.toLocaleString()}</span><small></small>${tools}</div><div class="scroll" data-scroll="${kind}" tabindex="0"><table class="logtable"><colgroup></colgroup><thead></thead><tbody></tbody></table></div>`;
     this.scroller = this.root.querySelector('.scroll');
+    if (mode === 'both' && (!detached || detached.closed))
+      this.root.querySelector('.paneHead').title = '拖到另一个窗格上互换位置';
     this.scroller.addEventListener('focus', () => {
       if (this.dead || this.doc !== current || this.kind === lastPane) return;
       lastPane = this.kind;
@@ -1476,7 +1477,7 @@ function renderPanes() {
     full.mount();
     return;
   }
-  const scopes = mode === 'both' ? (swapped ? ['full', 'filtered'] : ['filtered', 'full']) : [mode];
+  const scopes = mode === 'both' ? (prefs.swapped ? ['full', 'filtered'] : ['filtered', 'full']) : [mode];
   for (const kind of scopes) {
     if (panelViews.length)
       root.insertAdjacentHTML(
@@ -1711,6 +1712,61 @@ narrowWindow.addEventListener('change', () => {
   renderTabs();
   renderStatus();
 });
+function swapPanes() {
+  prefs.swapped = !prefs.swapped;
+  persist('prefs', prefs);
+  if (mode !== 'both') return setMode('both');
+
+  // Leave the focused pane attached so keyboard navigation and selection stay put.
+  const root = $('panels');
+  const [first, bar, second] = root.children;
+  const keepFirst = first.contains(document.activeElement);
+  // Reparenting resets scroll offsets in some WebViews.
+  const moved = panelViews[keepFirst ? 1 : 0].scroller;
+  const { scrollLeft, scrollTop } = moved;
+  if (keepFirst) root.prepend(second, bar);
+  else root.append(bar, first);
+  moved.scrollTo(scrollLeft, scrollTop);
+  panelViews.reverse();
+}
+function dragPane(event) {
+  const root = $('panels');
+  const source = event.target.closest('.pane');
+  const target = source === root.firstElementChild ? root.lastElementChild : root.firstElementChild;
+  if (target === source || event.button !== 0 || !event.isPrimary || event.target.closest('button')) return;
+  event.preventDefault();
+  const id = event.pointerId;
+  root.setPointerCapture(id);
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  const overTarget = (e) => source.isConnected && target.contains(document.elementFromPoint(e.clientX, e.clientY));
+  const cancel = () => {
+    controller.abort();
+    if (root.hasPointerCapture(id)) root.releasePointerCapture(id);
+    root.classList.remove('draggingPane');
+    target.classList.remove('swapTarget');
+  };
+  root.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    root.classList.add('draggingPane');
+    target.classList.toggle('swapTarget', overTarget(e));
+  }, options);
+  root.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== id) return;
+    const swap = overTarget(e);
+    cancel();
+    if (swap) swapPanes();
+  }, options);
+  const interrupt = (e) => {
+    if (e.pointerId === id) cancel();
+  };
+  root.addEventListener('pointercancel', interrupt, options);
+  root.addEventListener('lostpointercapture', interrupt, options);
+  window.addEventListener('blur', cancel, options);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') cancel();
+  }, options);
+}
 function setSplit(value) {
   splitPercent = Math.min(80, Math.max(20, value));
   $('panels').style.setProperty('--pane-share', splitPercent + '%');
@@ -1719,6 +1775,7 @@ function setSplit(value) {
     ?.setAttribute('aria-valuenow', String(Math.round(splitPercent)));
 }
 $('panels').addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.paneHead')) return dragPane(e);
   const bar = e.target.closest('.splitHandle');
   if (!bar) return;
   e.preventDefault();
@@ -2667,8 +2724,7 @@ async function command(name) {
       toggleDetached();
       break;
     case 'swapPanes':
-      swapped = !swapped;
-      setMode('both');
+      swapPanes();
       break;
     case 'rotate':
       sideBySide[windowSize()] = !sideBySide[windowSize()];
@@ -2832,6 +2888,7 @@ async function command(name) {
         '<div class="helpMenu"><b>选行</b><div>拖动连续选择，Shift 扩选，' +
           (/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl') +
           ' 点选增减。双击查看原文。</div></div>' +
+          '<div class="helpMenu"><b>窗格</b><div>拖动标题栏到另一个窗格即可互换位置，按 Esc 取消。</div></div>' +
         Object.entries(menus)
           .map(
             ([k, items]) =>
