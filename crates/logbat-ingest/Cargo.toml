@@ -3,6 +3,8 @@ name = "logbat-ingest"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
 description = "读入竞速的接口和裁判。方案自己实现 Ingest，不要改这个 crate。"
 publish = false
 
@@ -11,6 +13,4 @@ command-group = "5"
 tempfile = { version = "3", default-features = false }
 logbat-scan = { path = "../logbat-scan" }
 logbat-types = { path = "../logbat-types" }
-
-[dev-dependencies]
 same-file = "1"

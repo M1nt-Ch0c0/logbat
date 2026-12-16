@@ -5,16 +5,26 @@
 use logbat_match::LiteralMatcher;
 use logbat_parse::parse_chosen;
 use logbat_scan::scan_dispatch;
-use logbat_types::{ByteOffset, ByteSpan, Error, LevelFilter, LineSpan, ScanState};
+pub use logbat_types::{ByteOffset, Error, Level, LevelFilter};
+use logbat_types::{ByteSpan, LineSpan, ScanState};
 
 /// 扫描块大小。跨块半行由 [`scan_dispatch`] 的携带状态处理，行的绝对偏移仍落在整段缓冲里。
 pub const PIPELINE_CHUNK: usize = 1024 * 1024;
 
-/// 返回保留行的内容起点（绝对偏移，相对 `bytes[0]`）。
+/// 把保留行的起始字节偏移追加到 `out`（相对 `bytes[0]`）。复用时可先调用 `out.clear()`。
+///
+/// ```
+/// use logbat::{pipeline_offsets, LevelFilter};
+/// let mut offsets = Vec::new();
+/// pipeline_offsets(b"ok\r\nERROR: timeout\n", LevelFilter::all(),
+///                  &[b"error"], &[], true, &mut offsets)?;
+/// assert_eq!(offsets, [4]);
+/// # Ok::<(), logbat::Error>(())
+/// ```
 ///
 /// 包含项和排除项都在整行内容里做子串匹配，和 lognote 对整行做 show/hide 一样，不是只搜消息字段。
 /// 空的包含列表表示没有包含约束。空 needle 返回 [`Error::EmptyNeedle`]。
-/// 级别语义遵循 [`logbat_types::line_kept`]，未解析行是否保留由 `level` 的 bit 0 决定。
+/// 级别语义使用 [`logbat_types::line_kept`]，未解析行是否保留由 `level` 的 bit 0 决定。
 pub fn pipeline_offsets(
     bytes: &[u8],
     level: LevelFilter,

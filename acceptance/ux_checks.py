@@ -34,6 +34,63 @@ def export_scope(w):
     require(Path(download.value.path()).read_bytes(), b'timeout reach\ntimeout ignore\n')
 
 
+def export_draft(w):
+    w.load()
+    w.condition('timeout')
+    w.ids([0, 1])
+    auto = w.p.locator('#autoApply')
+    auto.uncheck()
+    w.condition('idle')
+    w.p.keyboard.press('Control+Shift+s')
+    w.p.locator('#expScope:focus').wait_for()
+    info = w.p.locator('#expInfo')
+    warning = '新条件尚未应用。将导出上次生效的筛选结果（2 行）。'
+    require(info.inner_text(), warning)
+    scope = w.p.locator('#expScope')
+    scope.select_option('full')
+    require(info.inner_text(), '按原行顺序导出，每条一行。')
+    scope.select_option('filtered')
+    require(info.inner_text(), warning)
+    w.p.locator('#expFmt').select_option('msg')
+    with w.p.expect_download() as download:
+        w.act('submit')
+    require(Path(download.value.path()).read_bytes(), b'timeout reach\ntimeout ignore\n')
+    auto.check()
+    w.ids([2])
+    w.condition('(', regex=True)
+    w.p.locator('#quickStatus.error').wait_for()
+    w.act('export')
+    require(info.inner_text(), '筛选条件无效。将导出上次生效的筛选结果（1 行）。')
+
+
+def export_pending(w):
+    w.load()
+    p = w.p
+    # Pause the response from the real bridge, after it has changed the filter.
+    p.evaluate("""() => {
+        const request = window.logbatRequest;
+        window.logbatRequest = async (...args) => {
+            const response = await request(...args);
+            if (JSON.parse(args[1]?.body || '{}').op === 'filter')
+                await new Promise(resolve => window.releaseFilter = resolve);
+            return response;
+        };
+    }""")
+    p.locator('[data-filter="0:pattern"]').fill('timeout')
+    p.wait_for_function('() => !!window.releaseFilter')
+    w.act('export')
+    submit = p.locator('#dlgFoot [data-do=submit]')
+    scope = p.locator('#expScope')
+    require(submit.is_disabled(), True)
+    scope.select_option('full')
+    require(submit.is_enabled(), True)
+    scope.select_option('filtered')
+    require(submit.is_disabled(), True)
+    p.evaluate('window.releaseFilter()')
+    p.locator('#expInfo').filter(has_text='将导出 2 条筛选结果').wait_for()
+    require(submit.is_enabled(), True)
+
+
 def pane_focus(w):
     w.load()
     w.condition('timeout')
@@ -154,7 +211,7 @@ def main():
         run([sys.executable, HERE / 'fixtures.py', 'prepare', data])
         browser = pw.chromium.launch(executable_path=args.chromium, args=['--disable-dev-shm-usage'])
         print('Chromium', browser.version)
-        for case in [export_scope, pane_focus, resume_filter, filtered_tail_before_poll]:
+        for case in [export_scope, export_draft, export_pending, pane_focus, resume_filter, filtered_tail_before_poll]:
             with host(args, temp, case.__name__) as url:
                 w = Window(browser, url, data)
                 try:

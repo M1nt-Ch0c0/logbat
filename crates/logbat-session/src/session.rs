@@ -1,13 +1,13 @@
 //! 一份正在看的日志。不含窗口。
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use logbat_ingest::CommandOutput;
 use std::time::{Duration, Instant};
 
+use logbat_ingest::CommandOutput;
 use logbat_scan::scan_scalar;
 use logbat_types::ScanState;
 use same_file::Handle;
@@ -68,15 +68,44 @@ pub struct Session {
     split_seq: u32,
     follow: Option<Follow>,
     child: Option<CommandOutput>,
-    command_partial: bool,
+    partial: Option<Source>,
     triggers: Vec<Trigger>,
     seen_for_trigger: usize,
 }
 
+#[derive(PartialEq)]
+enum Source {
+    File,
+    Command,
+}
+
 struct Follow {
     path: PathBuf,
+    // 同时持有新旧句柄再比较，避免旧文件删除后 inode / 文件 ID 被立即复用。
     handle: Handle,
     len: u64,
+    // 轮转前的行不属于当前文件，截断时仍需保留。
+    prefix_lines: usize,
+}
+
+impl Follow {
+    fn open(path: &Path) -> Result<(Self, Vec<u8>), String> {
+        let mut handle = Handle::from_path(path).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        handle
+            .as_file_mut()
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        Ok((
+            Self {
+                path: path.to_owned(),
+                handle,
+                len: bytes.len() as u64,
+                prefix_lines: 0,
+            },
+            bytes,
+        ))
+    }
 }
 
 impl Session {
@@ -98,7 +127,7 @@ impl Session {
             split_seq: 0,
             follow: None,
             child: None,
-            command_partial: false,
+            partial: None,
             triggers: Vec::new(),
             seen_for_trigger: 0,
         }
@@ -122,32 +151,48 @@ impl Session {
     }
 
     pub fn open_file(&mut self, path: &Path) -> Result<(), String> {
-        self.open_files(&[path.to_path_buf()])
+        self.open_files(&[path.to_owned()])
     }
 
     pub fn open_files(&mut self, paths: &[PathBuf]) -> Result<(), String> {
-        self.bytes.clear();
-        self.lines.clear();
-        self.bookmarks.clear();
-        self.follow = None;
-        self.seen_for_trigger = 0;
-        for path in paths {
-            let mut handle = File::open(path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
-            let mut bytes = Vec::new();
-            handle.as_file_mut().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-            self.ingest(&bytes)?;
-            self.follow = Some(Follow {
-                path: path.clone(),
-                handle,
-                len: bytes.len() as u64,
-            });
+        // 打开失败时保留当前会话。只跟随最后一个文件。
+        let mut inputs = Vec::new();
+        let mut next = None;
+        if let Some((last, others)) = paths.split_last() {
+            for path in others {
+                inputs.push(fs::read(path).map_err(|e| e.to_string())?);
+            }
+            next = Some(Follow::open(last)?);
         }
-        self.rebuild();
+        self.follow = None;
+        self.partial = None;
+        self.truncate_lines(0);
+        self.find_at = None;
+        for bytes in inputs {
+            self.ingest(&bytes)?;
+        }
+        if let Some((mut follow, bytes)) = next {
+            follow.prefix_lines = self.lines.len();
+            self.follow = Some(follow);
+            self.ingest_stream(&bytes, Source::File, false)?;
+        }
         Ok(())
     }
 
+    fn truncate_lines(&mut self, count: usize) {
+        if let Some(line) = self.lines.get(count) {
+            self.bytes.truncate(line.start);
+        }
+        self.lines.truncate(count);
+        self.bookmarks.retain(|&idx| idx < count as u64);
+        self.seen_for_trigger = self.seen_for_trigger.min(count);
+        self.filtered.retain(|&idx| (idx as usize) < count);
+    }
+
     pub fn append_file(&mut self, path: &Path) -> Result<(), String> {
-        self.ingest(&fs::read(path).map_err(|e| e.to_string())?)
+        let bytes = fs::read(path).map_err(|e| e.to_string())?;
+        self.partial = None;
+        self.ingest(&bytes)
     }
 
     pub fn poll(&mut self) -> Result<u64, String> {
@@ -161,8 +206,9 @@ impl Session {
         let start = Instant::now();
         let before = self.lines.len();
         loop {
-            self.poll()?;
-            if self.lines.len() != before {
+            let changed = self.poll_follow()?;
+            let output = self.poll_command()?;
+            if changed || output || self.lines.len() != before {
                 return Ok(true);
             }
             if start.elapsed() >= timeout {
@@ -354,20 +400,31 @@ impl Session {
     pub fn start_command(&mut self, program: &str, args: &[String]) -> Result<(), String> {
         self.stop_command()?;
         self.child = Some(CommandOutput::start(program, args).map_err(|e| e.to_string())?);
-        self.command_partial = false;
+        if self.partial == Some(Source::Command) {
+            self.partial = None;
+        }
         Ok(())
     }
 
     pub fn stop_command(&mut self) -> Result<(), String> {
         if let Some(mut child) = self.child.take() {
             let bytes = child.stop().map_err(|e| e.to_string())?;
-            self.ingest_command(bytes)?;
+            self.ingest_stream(&bytes, Source::Command, true)?;
         }
-        self.command_partial = false;
+        if self.partial == Some(Source::Command) {
+            self.partial = None;
+        }
         Ok(())
     }
 
-    pub fn add_trigger(&mut self, name: impl Into<String>, pattern: impl Into<String>, command: impl Into<String>) {
+    /// 命令必须来自可信配置。Unix 使用 sh，Windows 使用 cmd.exe。
+    /// 日志内容通过环境变量 LOG_LINE 传递，不要把它拼进命令。
+    pub fn add_trigger(
+        &mut self,
+        name: impl Into<String>,
+        pattern: impl Into<String>,
+        command: impl Into<String>,
+    ) {
         self.triggers.push(Trigger {
             name: name.into(),
             pattern: pattern.into(),
@@ -405,7 +462,9 @@ impl Session {
         let from = self.seen_for_trigger.min(self.lines.len());
         let mut jobs = Vec::new();
         for idx in from..self.lines.len() {
-            let text = String::from_utf8_lossy(&self.bytes[self.lines[idx].start..self.lines[idx].end]).into_owned();
+            let text =
+                String::from_utf8_lossy(&self.bytes[self.lines[idx].start..self.lines[idx].end])
+                    .into_owned();
             for trigger in &self.triggers {
                 if trigger.running && text.contains(&trigger.pattern) {
                     jobs.push((trigger.command.clone(), text.clone()));
@@ -414,9 +473,21 @@ impl Session {
         }
         self.seen_for_trigger = self.lines.len();
         for (command, text) in jobs {
-            let status = Command::new("sh")
-                .arg("-c")
-                .arg(&command)
+            #[cfg(windows)]
+            let mut shell = {
+                use std::os::windows::process::CommandExt;
+                let mut cmd = Command::new("cmd.exe");
+                cmd.args(["/D", "/S", "/C"])
+                    .raw_arg(format!("\"{command}\""));
+                cmd
+            };
+            #[cfg(not(windows))]
+            let mut shell = {
+                let mut sh = Command::new("sh");
+                sh.args(["-c", &command]);
+                sh
+            };
+            let status = shell
                 .env("LOG_LINE", &text)
                 .status()
                 .map_err(|e| e.to_string())?;
@@ -435,67 +506,70 @@ impl Session {
             .ok_or_else(|| format!("no trigger {name}"))
     }
 
-    fn poll_follow(&mut self) -> Result<(), String> {
-        let Some(follow) = self.follow.as_ref() else {
-            return Ok(());
+    fn poll_follow(&mut self) -> Result<bool, String> {
+        let Some(follow) = &mut self.follow else {
+            return Ok(false);
         };
-        let mut handle = File::open(&follow.path).and_then(Handle::from_file).map_err(|e| e.to_string())?;
-        let len = handle.as_file().metadata().map_err(|e| e.to_string())?.len();
-        let rotated = handle != follow.handle;
-        if !rotated && len == follow.len {
-            return Ok(());
+        let mut current = Handle::from_path(&follow.path).map_err(|e| e.to_string())?;
+        let replaced = current != follow.handle;
+        let file = current.as_file_mut();
+        let len = file.metadata().map_err(|e| e.to_string())?.len();
+        if !replaced && len == follow.len {
+            return Ok(false);
         }
-        let truncated = !rotated && len < follow.len;
-        let start = if rotated || truncated { 0 } else { follow.len };
-        let file = handle.as_file_mut();
-        file.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+        let truncated = !replaced && len < follow.len;
+        let append = !replaced && !truncated;
+        let start = if append { follow.len } else { 0 };
+        file.seek(SeekFrom::Start(start))
+            .map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        if truncated {
-            self.bytes.clear();
-            self.lines.clear();
-            self.bookmarks.clear();
-            self.seen_for_trigger = 0;
+        if replaced {
+            follow.prefix_lines = self.lines.len();
         }
-        self.ingest(&bytes)?;
-        if truncated && bytes.is_empty() {
-            self.rebuild();
-        }
-        let follow = self.follow.as_mut().expect("follow");
-        follow.handle = handle;
         follow.len = start + bytes.len() as u64;
-        Ok(())
+        follow.handle = current;
+        let prefix = follow.prefix_lines;
+        if truncated {
+            self.truncate_lines(prefix);
+        }
+        self.ingest_stream(&bytes, Source::File, append)?;
+        Ok(true)
     }
 
-    fn poll_command(&mut self) -> Result<(), String> {
-        let Some(child) = &mut self.child else {
-            return Ok(());
+    fn poll_command(&mut self) -> Result<bool, String> {
+        let Some(child) = self.child.as_mut() else {
+            return Ok(false);
         };
         let bytes = child.poll().map_err(|e| e.to_string())?;
-        self.ingest_command(bytes)
+        self.ingest_stream(&bytes, Source::Command, true)?;
+        Ok(!bytes.is_empty())
     }
 
-    fn ingest_command(&mut self, mut bytes: Vec<u8>) -> Result<(), String> {
+    fn ingest_stream(&mut self, bytes: &[u8], source: Source, append: bool) -> Result<(), String> {
+        if !append {
+            self.partial = None;
+        }
         if bytes.is_empty() {
             return Ok(());
         }
-        if self.command_partial {
-            if let Some(last) = self.lines.pop() {
-                let mut merged = self.bytes.split_off(last.start);
-                merged.append(&mut bytes);
-                bytes = merged;
+        // 仅同一来源连续追加时拼接半行，轮转或切换来源时另起一行。
+        let merge = self.partial.as_ref() == Some(&source);
+        self.partial = (!bytes.ends_with(b"\n")).then_some(source);
+        if merge {
+            if let Some(line) = self.lines.pop() {
+                let mut partial = self.bytes.split_off(line.start);
+                partial.extend_from_slice(bytes);
+                return self.ingest(&partial);
             }
         }
-        self.ingest(&bytes)?;
-        self.command_partial = !bytes.ends_with(b"\n");
-        Ok(())
+        self.ingest(bytes)
     }
 
     fn ingest(&mut self, chunk: &[u8]) -> Result<(), String> {
         if chunk.is_empty() {
             return Ok(());
         }
-        self.command_partial = false;
         let base = self.bytes.len();
         self.bytes.extend_from_slice(chunk);
         let mut spans = Vec::new();
@@ -512,9 +586,9 @@ impl Session {
                 pid,
             });
         }
-        self.trim()?;
+        let result = self.trim();
         self.rebuild();
-        Ok(())
+        result
     }
 
     fn trim(&mut self) -> Result<(), String> {
@@ -522,21 +596,34 @@ impl Session {
             return Ok(());
         };
         while self.lines.len() > limit {
-            let line = self.lines.remove(0);
             if let Some(dir) = &self.split_dir {
+                let line = &self.lines[0];
                 fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-                let path = dir.join(format!("part-{:04}.log", self.split_seq));
-                let mut file = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-                    .map_err(|e| e.to_string())?;
+                let mut file = loop {
+                    let path = dir.join(format!("part-{:04}.log", self.split_seq));
+                    self.split_seq = self
+                        .split_seq
+                        .checked_add(1)
+                        .ok_or("split sequence exhausted")?;
+                    match File::create_new(path) {
+                        Ok(file) => break file,
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                        Err(e) => return Err(e.to_string()),
+                    }
+                };
                 file.write_all(&self.bytes[line.start..line.end])
                     .map_err(|e| e.to_string())?;
                 file.write_all(b"\n").map_err(|e| e.to_string())?;
-                self.split_seq = self.split_seq.saturating_add(1);
             }
-            let shift = self.lines.first().map(|l| l.start).unwrap_or(self.bytes.len());
+            self.lines.remove(0);
+            if let Some(follow) = &mut self.follow {
+                follow.prefix_lines = follow.prefix_lines.saturating_sub(1);
+            }
+            let shift = self
+                .lines
+                .first()
+                .map(|l| l.start)
+                .unwrap_or(self.bytes.len());
             self.bytes.drain(..shift);
             for later in &mut self.lines {
                 later.start -= shift;
@@ -677,8 +764,12 @@ fn keep_line(
     if !view.packages.is_empty() {
         let process = line.pid.and_then(|pid| processes.get(&pid));
         let package = package_column.and_then(|i| line.columns.get(i));
-        let hit = process.map(|name| view.packages.iter().any(|p| p == name)).unwrap_or(false)
-            || package.map(|name| view.packages.iter().any(|p| p == name)).unwrap_or(false);
+        let hit = process
+            .map(|name| view.packages.iter().any(|p| p == name))
+            .unwrap_or(false)
+            || package
+                .map(|name| view.packages.iter().any(|p| p == name))
+                .unwrap_or(false);
         if !hit {
             return false;
         }

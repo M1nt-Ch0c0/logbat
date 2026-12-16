@@ -22,6 +22,10 @@
 
 不要改 `crates/`。
 
+## 平台支持
+
+`fuse/shards` 在 Unix 上使用 `read_exact_at`，在 Windows 上使用 `seek_read`。各线程按绝对偏移读取自己的窗口。下方数据仅代表 WSL2。
+
 ## 胜者：分片映射
 
 三套都通过了 `check_fuse`，release 竞速也通过了核对。安静机器上各跑一次。约 64MiB，929715 行，预算 8MiB。Intel i5-14500，WSL2，rustc 1.100.1。没有把整文件读进 `Vec`。

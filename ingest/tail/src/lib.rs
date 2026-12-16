@@ -81,7 +81,7 @@ impl TailIngest {
         if lines.is_empty() {
             return Ok(());
         }
-        let Some(file) = self.split.create_part().map_err(|e| e.to_string())? else {
+        let Some(file) = self.split.writer().map_err(|e| e.to_string())? else {
             return Ok(());
         };
         let mut out = BufWriter::with_capacity(SPLIT_BUF, file);
@@ -97,7 +97,7 @@ impl TailIngest {
         if spans.is_empty() {
             return Ok(());
         }
-        let Some(file) = self.split.create_part().map_err(|e| e.to_string())? else {
+        let Some(file) = self.split.writer().map_err(|e| e.to_string())? else {
             return Ok(());
         };
         let mut out = BufWriter::with_capacity(SPLIT_BUF, file);
@@ -406,5 +406,15 @@ impl Ingest for TailIngest {
         self.lines.iter().map(|line| line.len() as u64).sum::<u64>()
             + self.partial.len() as u64
             + self.cmd.as_ref().map_or(0, CommandOutput::pending_bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotation_split_and_command_lifecycle() {
+        logbat_ingest::check_ingest::<TailIngest>(&std::env::temp_dir()).unwrap();
     }
 }

@@ -65,7 +65,7 @@ impl Chunks {
 
     fn write_split_raw(&mut self, content: &[u8]) -> Result<(), String> {
         if self.writer.is_none() {
-            let Some(file) = self.split.create_part().map_err(|e| e.to_string())? else {
+            let Some(file) = self.split.writer().map_err(|e| e.to_string())? else {
                 return Ok(());
             };
             self.writer = Some(BufWriter::with_capacity(SPLIT_BUF, file));

@@ -1,7 +1,6 @@
 fn main() {
-    let tmp = std::env::temp_dir().join("ingest-whole-check");
-    let _ = std::fs::remove_dir_all(&tmp);
-    if let Err(err) = logbat_ingest::check_ingest::<ingest_whole::Whole>(&tmp) {
+    let check_dir = std::env::temp_dir();
+    if let Err(err) = logbat_ingest::check_ingest::<ingest_whole::Whole>(&check_dir) {
         eprintln!("check failed: {err}");
         std::process::exit(1);
     }

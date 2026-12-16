@@ -53,7 +53,7 @@ impl Whole {
         if lines.is_empty() {
             return Ok(());
         }
-        let Some(file) = self.split.create_part().map_err(|e| e.to_string())? else {
+        let Some(file) = self.split.writer().map_err(|e| e.to_string())? else {
             return Ok(());
         };
         let mut out = BufWriter::with_capacity(1 << 20, file);

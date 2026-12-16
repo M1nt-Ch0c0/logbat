@@ -1,5 +1,5 @@
 use logbat::{pipeline_offsets, PIPELINE_CHUNK};
-use logbat_types::{Error, Level, LevelFilter};
+use logbat::{Error, Level, LevelFilter};
 
 #[test]
 fn rejects_empty_literals_before_emitting_any_offsets() {
@@ -44,4 +44,49 @@ fn combines_level_and_literals_across_chunk_edge() {
     )
     .unwrap();
     assert_eq!(offsets, [42, first, final_line]);
+}
+
+#[test]
+fn dense_hits_and_cross_chunk_crlf_append_once_per_line() {
+    let mut log = vec![b'a'; 8 * PIPELINE_CHUNK - 1];
+    log.extend_from_slice(b"\r\nERROR\nskip Error\n\xffa");
+    let mut offsets = vec![99];
+    pipeline_offsets(
+        &log,
+        LevelFilter::all(),
+        &[b"A", b"error"],
+        &[b"SKIP"],
+        true,
+        &mut offsets,
+    )
+    .unwrap();
+    let second = (8 * PIPELINE_CHUNK + 1) as u64;
+    assert_eq!(offsets, [99, 0, second, second + 17]);
+}
+
+#[test]
+fn level_threshold_keeps_raw_lines_but_exact_does_not() {
+    let log = b"raw\n02-28 00:00:00.000  1  2 E tag     : error";
+    let mut offsets = Vec::new();
+    pipeline_offsets(
+        log,
+        LevelFilter::at_least(Level::Error),
+        &[],
+        &[],
+        false,
+        &mut offsets,
+    )
+    .unwrap();
+    assert_eq!(offsets, [0, 4]);
+    offsets.clear();
+    pipeline_offsets(
+        log,
+        LevelFilter::exact(Level::Error),
+        &[],
+        &[],
+        false,
+        &mut offsets,
+    )
+    .unwrap();
+    assert_eq!(offsets, [4]);
 }

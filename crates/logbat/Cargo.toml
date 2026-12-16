@@ -3,14 +3,15 @@ name = "logbat"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
 description = "切行、解析、过滤串成一条库级路径"
-publish = false
 
 [dependencies]
-logbat-types = { path = "../logbat-types" }
-logbat-scan = { path = "../logbat-scan" }
-logbat-parse = { path = "../logbat-parse" }
-logbat-match = { path = "../logbat-match" }
+logbat-types = { version = "0.1.0", path = "../logbat-types" }
+logbat-scan = { version = "0.1.0", path = "../logbat-scan" }
+logbat-parse = { version = "0.1.0", path = "../logbat-parse" }
+logbat-match = { version = "0.1.0", path = "../logbat-match" }
 
 [[bench]]
 name = "pipeline"

@@ -314,7 +314,7 @@ fn main() {
         |src| ChunkedIndex::build(src).unwrap(),
     );
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/results.json");
+    let path = logbat_types::bench_report_path(env!("CARGO_PKG_NAME"));
     write_report(&path, &Machine::current(), &samples).unwrap();
     eprintln!("wrote {}", path.display());
 }

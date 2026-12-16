@@ -2,9 +2,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let check = std::env::temp_dir().join(format!("logbat-chunks-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&check);
-    if let Err(err) = logbat_ingest::check_ingest::<ingest_chunks::Chunks>(&check) {
+    let check_dir = std::env::temp_dir();
+    if let Err(err) = logbat_ingest::check_ingest::<ingest_chunks::Chunks>(&check_dir) {
         eprintln!("{err}");
         return ExitCode::from(1);
     }

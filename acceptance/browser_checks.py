@@ -1133,7 +1133,7 @@ def host(args,temp,case):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--bridge',required=True,type=Path);ap.add_argument('--output',required=True,type=Path)
-    ap.add_argument('--only',nargs='+',help='limit to selected scenario IDs');ap.add_argument('--chromium',default='chromium');ap.add_argument('--large',action='store_true');args=ap.parse_args()
+    ap.add_argument('--only',nargs='+',help='limit to selected scenario IDs');ap.add_argument('--chromium',default=shutil.which('chromium'));ap.add_argument('--large',action='store_true');args=ap.parse_args()
     with tempfile.TemporaryDirectory(prefix='logbat-browser-checks-') as d:
         temp=Path(d);data=temp/'data';run([sys.executable,HERE/'fixtures.py','prepare',data]+(['--large'] if args.large else []))
         adb_fixture(temp)

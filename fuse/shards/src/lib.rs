@@ -3,7 +3,10 @@
 //! 行索引常驻，不算 payload。poll 只重做未结束的最后一行和新尾巴。
 
 use std::fs::File;
+#[cfg(unix)]
 use std::os::unix::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
 use std::path::Path;
 use std::thread;
 
@@ -548,9 +551,7 @@ fn filter_range(
 fn level_passes(cond: &Cond, level_b: u8) -> bool {
     let level = decode(level_b);
     match cond {
-        Cond::Literal { level: filt, .. } | Cond::Regex { level: filt, .. } => {
-            filt.allows(level)
-        }
+        Cond::Literal { level: filt, .. } | Cond::Regex { level: filt, .. } => filt.allows(level),
         Cond::None => false,
     }
 }
@@ -580,7 +581,12 @@ impl<'a> TextMatcher<'a> {
 
         Ok(match cond {
             Cond::None => Self::None,
-            Cond::Literal { include, exclude, fold, .. } => Self::Literal {
+            Cond::Literal {
+                include,
+                exclude,
+                fold,
+                ..
+            } => Self::Literal {
                 include: compile(include, *fold)?,
                 exclude: compile(exclude, *fold)?,
             },
@@ -807,9 +813,27 @@ fn file_len(file: &File) -> Result<u64, FuseError> {
         .map_err(|e| FuseError::Io(e.to_string()))
 }
 
+#[cfg(unix)]
 fn pread(file: &File, buf: &mut [u8], off: u64) -> Result<(), FuseError> {
     file.read_exact_at(buf, off)
         .map_err(|e| FuseError::Io(e.to_string()))
+}
+
+#[cfg(windows)]
+fn pread(file: &File, mut buf: &mut [u8], mut off: u64) -> Result<(), FuseError> {
+    // 每次读都指定绝对偏移。不能先 seek 再 read，其他分片会移动共享游标。
+    while !buf.is_empty() {
+        match file.seek_read(buf, off) {
+            Ok(0) => return Err(FuseError::Io("unexpected end of file".into())),
+            Ok(n) => {
+                off += n as u64;
+                buf = &mut buf[n..];
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(FuseError::Io(err.to_string())),
+        }
+    }
+    Ok(())
 }
 
 fn spawn_map<T, F>(n: usize, f: F) -> Vec<T>
@@ -842,6 +866,21 @@ fn log_poll(lines: u64, bytes: u64, partial: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_file_reads_use_each_shards_offset() {
+        let expected = include_bytes!("../Cargo.toml");
+        let file = File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+        spawn_map(8, |shard| {
+            let mut buf = [0; 32];
+            for i in 0..32 {
+                let off = (shard * 67 + i * 41) % (expected.len() - buf.len());
+                pread(&file, &mut buf, off as u64).unwrap();
+                assert_eq!(&buf, &expected[off..off + buf.len()]);
+            }
+        });
+        assert!(pread(&file, &mut [0; 2], expected.len() as u64 - 1).is_err());
+    }
 
     #[test]
     fn literal_matcher_matches_find_baseline() {

@@ -3,6 +3,8 @@ name = "logbat-session"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
 description = "对齐 lognote 的读入、格式、过滤、查找、书签和老化测试。不含界面。"
 publish = false
 

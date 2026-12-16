@@ -10,7 +10,7 @@ mod span;
 mod vectors;
 
 pub use bench::{
-    cpu_brand, latency_ns, mib_per_s, sample_from_elapsed, time_ns, write_report, Machine, Sample,
+    bench_report_path, cpu_brand, latency_ns, mib_per_s, sample_from_elapsed, time_ns, write_report, Machine, Sample,
 };
 pub use error::Error;
 pub use gen::{append_threadtime, Newline, XorShift64, SEED_BENCH, SEED_DIFF};

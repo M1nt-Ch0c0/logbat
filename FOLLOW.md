@@ -10,6 +10,10 @@
 
 三套方案各自写在 `follow/mmap`、`follow/lru`、`follow/sparse`，不要改 `crates/`。
 
+## 平台支持
+
+`follow/mmap` 在 Unix 上按页映射。Windows 的活动文件映射会阻止写入方截短文件，因此 Windows 使用同等预算的读取窗口。Unix 上预算不足一页时也使用读取窗口。两种路径都保留行索引，支持跨窗口长行和增量跟读。下方数据仅代表 WSL2 的映射路径。
+
 ## 胜者：映射窗口
 
 三套都通过了 `run_follow_race` 里的核对（行内容、过滤、追加、驻留上限）。安静机器上各跑一次。约 64MiB，929715 行，预算 8MiB。Intel i5-14500，WSL2，rustc 1.100.1。

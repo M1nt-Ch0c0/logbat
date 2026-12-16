@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use follow_mmap::MmapStore;
-use logbat_follow::{check_follow, Budget, FollowStore};
+use logbat_backend::FilterSpec;
+use logbat_follow::{check_follow, check_follow_with, Budget, FollowError, FollowStore};
+use logbat_types::{Error, LevelFilter};
 
 fn scratch(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -45,6 +47,37 @@ fn line_longer_than_window_stays_inside_budget() {
 }
 
 #[test]
+fn subpage_windows_follow_and_filter() {
+    let budget = Budget { payload_limit: 257 };
+    check_follow_with::<MmapStore>(&scratch("small-window"), budget).expect("buffered window");
+}
+
+#[test]
+fn empty_needle_rejected_before_filtering() {
+    let dir = scratch("empty-needle");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("empty.log");
+    std::fs::write(&path, b"").unwrap();
+    let mut store = MmapStore::open(
+        &path,
+        Budget {
+            payload_limit: 4096,
+        },
+    )
+    .unwrap();
+    let spec = FilterSpec {
+        level: LevelFilter::all(),
+        include: &[b"ok", b""],
+        exclude: &[],
+        ascii_case_fold: false,
+    };
+    assert!(matches!(
+        store.set_filter(&spec),
+        Err(FollowError::Log(Error::EmptyNeedle))
+    ));
+}
+
+#[test]
 fn subpage_budget_crosses_windows_and_poll_boundaries() {
     use std::io::Write;
 
@@ -57,7 +90,9 @@ fn subpage_budget_crosses_windows_and_poll_boundaries() {
         file.write_all(&first).unwrap();
         file.write_all(b"\r").unwrap();
 
-        let budget = Budget { payload_limit: limit };
+        let budget = Budget {
+            payload_limit: limit,
+        };
         let mut store = MmapStore::open(&path, budget).unwrap();
         assert_eq!(store.raw_lines(), 1);
         assert!(store.resident_payload() <= limit);

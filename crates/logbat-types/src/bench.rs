@@ -140,6 +140,14 @@ fn opt_u64(v: Option<u64>) -> String {
     }
 }
 
+/// 本地复测与仓库中的参考记录分开存放。
+pub fn bench_report_path(package: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/bench-results")
+        .join(package)
+        .join("results.json")
+}
+
 pub fn write_report(path: &Path, machine: &Machine, samples: &[Sample]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

@@ -3,6 +3,8 @@ name = "logbat-field-store"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
 publish = false
 description = "In-memory formatted log store with indexed fields and windowed rendering"
 

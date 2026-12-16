@@ -308,9 +308,9 @@ fn desktop_appends_insert_visible_separators_without_changing_raw_data() {
         assert_eq!(rows[2].columns[..6], [""; 6]);
         assert_eq!(
             rows[2].columns[6],
-            "LogNote - APPEND LOG : C:\\my logs\\second.log"
+            "Logbat - APPEND LOG : C:\\my logs\\second.log"
         );
-        assert_eq!(rows[4].columns[6], "LogNote - APPEND LOG : empty\\nfile");
+        assert_eq!(rows[4].columns[6], "Logbat - APPEND LOG : empty\\nfile");
         assert_eq!(snap.display_level(&rows[2]), Some(b'E'));
         assert_eq!(rows[3].columns[6], "new-line");
         let mut all = Vec::new();

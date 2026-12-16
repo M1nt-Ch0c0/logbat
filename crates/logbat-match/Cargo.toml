@@ -3,11 +3,12 @@ name = "logbat-match"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
 description = "字面量子串匹配"
-publish = false
 
 [dependencies]
-logbat-types = { path = "../logbat-types" }
+logbat-types = { version = "0.1.0", path = "../logbat-types" }
 memchr = "2.7"
 
 [[bench]]

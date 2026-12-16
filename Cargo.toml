@@ -19,6 +19,10 @@ members = [
     "crates/logbat-view",
 ]
 
+[workspace.package]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/M1nt-Ch0c0/logbat"
+
 # 最终数字用 release。debug 信息只留行号，避免把完整调试信息算进运行时。
 [profile.release]
 lto = "thin"

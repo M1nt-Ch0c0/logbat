@@ -3,6 +3,8 @@ name = "logbat-fuse"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
 description = "映射窗口上的过滤竞速。方案自己实现 FusedStore，不要改这个 crate。"
 publish = false
 

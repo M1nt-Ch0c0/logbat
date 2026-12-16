@@ -45,6 +45,8 @@ pub trait Ingest: Sized {
 
 pub fn check_ingest<I: Ingest>(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let scratch = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+    let dir = scratch.path();
     let mut ing = I::open();
 
     let missing = ing.open_files(&[dir.join("missing.log")]);
@@ -117,6 +119,9 @@ pub fn check_ingest<I: Ingest>(dir: &Path) -> Result<(), String> {
     fs::write(&rot, "keep\n").map_err(|e| e.to_string())?;
     ing.follow(&rot).map_err(|e| e.to_string())?;
     ing.poll().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    fs::rename(&rot, dir.join("rot.old")).map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
     fs::remove_file(&rot).map_err(|e| e.to_string())?;
     fs::write(&rot, "after\n").map_err(|e| e.to_string())?;
     ing.poll().map_err(|e| e.to_string())?;
@@ -124,6 +129,11 @@ pub fn check_ingest<I: Ingest>(dir: &Path) -> Result<(), String> {
     if got != ["keep".to_string(), "after".to_string()] {
         return Err(format!("rotation lines: {got:?}"));
     }
+
+    fs::rename(&rot, dir.join("rot.second")).map_err(|e| e.to_string())?;
+    fs::write(&rot, "third\n").map_err(|e| e.to_string())?;
+    ing.poll()?;
+    expect_lines(&ing, &["keep", "after", "third"])?;
 
     let short = dir.join("short.log");
     fs::write(&short, "aaaa\nbbbb\n").map_err(|e| e.to_string())?;
@@ -143,32 +153,51 @@ pub fn check_ingest<I: Ingest>(dir: &Path) -> Result<(), String> {
     ing.poll().map_err(|e| e.to_string())?;
     expect_lines(&ing, &["hello", "world"])?;
 
-    let gate_dir = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
-    let gate = gate_dir.path().join("continue");
-    let script = r#"sleep 6 & printf 'live\r'; n=0
-while [ ! -f "$1" ] && [ "$n" -lt 200 ]; do sleep 0.02; n=$((n+1)); done
-printf '\nnext'; wait"#;
-    ing.start_command("sh", &["-c".into(), script.into(), "sh".into(), gate.to_string_lossy().into_owned()])?;
-    for expected in [&["live\r"][..], &["live", "next"][..]] {
+    #[cfg(windows)]
+    {
+        ing.start_command("cmd.exe", &["/D".into(), "/C".into(), "echo live&ping -n 8 127.0.0.1 >nul".into()])?;
         let started = Instant::now();
         loop {
             ing.poll()?;
-            if visible(&ing)?.iter().map(String::as_str).eq(expected.iter().copied()) {
-                break;
-            }
+            if visible(&ing)? == ["live"] { break; }
             if started.elapsed() >= Duration::from_secs(2) {
-                return Err(format!("live command lines {:?}, expected {expected:?}", visible(&ing)?));
+                return Err("command did not stream stdout before exit".into());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        fs::write(&gate, []).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let gate_dir = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+        let gate = gate_dir.path().join("continue");
+        let script = r#"sleep 6 & printf 'live\r'; n=0
+while [ ! -f "$1" ] && [ "$n" -lt 200 ]; do sleep 0.02; n=$((n+1)); done
+printf '\nnext'; wait"#;
+        ing.start_command("sh", &["-c".into(), script.into(), "sh".into(), gate.to_string_lossy().into_owned()])?;
+        for expected in [&["live\r"][..], &["live", "next"][..]] {
+            let started = Instant::now();
+            loop {
+                ing.poll()?;
+                if visible(&ing)?.iter().map(String::as_str).eq(expected.iter().copied()) {
+                    break;
+                }
+                if started.elapsed() >= Duration::from_secs(2) {
+                    return Err(format!("live command lines {:?}, expected {expected:?}", visible(&ing)?));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            fs::write(&gate, []).map_err(|e| e.to_string())?;
+        }
     }
     let started = Instant::now();
     ing.stop_command()?;
     if started.elapsed() >= Duration::from_secs(2) {
         return Err("stop_command waited for the descendant holding stdout".into());
     }
+    #[cfg(not(windows))]
     expect_lines(&ing, &["live", "next"])?;
+    #[cfg(windows)]
+    expect_lines(&ing, &["live"])?;
     ing.stop_command()?;
 
     let before = ing.len();
@@ -472,7 +501,7 @@ mod tests {
             if lines.is_empty() {
                 return Ok(());
             }
-            let Some(mut file) = self.split.create_part().map_err(|e| e.to_string())? else {
+            let Some(mut file) = self.split.writer().map_err(|e| e.to_string())? else {
                 return Ok(());
             };
             for line in lines {
@@ -658,12 +687,11 @@ mod tests {
 
     #[test]
     fn judge_passes_check_and_race() {
-        let dir = std::env::temp_dir().join(format!("logbat-ingest-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
         check_ingest::<JudgeStore>(&dir.join("check")).unwrap();
         let score = run_ingest_race::<JudgeStore>("judge", &dir.join("race")).unwrap();
         assert_eq!(score.lines, RACE_KEEP as u64);
         assert!(score.score_ns > 0);
-        let _ = fs::remove_dir_all(&dir);
     }
 }

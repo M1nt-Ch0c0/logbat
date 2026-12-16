@@ -123,7 +123,7 @@ impl Backend {
     pub fn start_open(&self, files: &[PathBuf], settings: Option<Settings>) -> Result<OpenJob> {
         self.open_files_impl(files, settings, false, &mut None)
     }
-    /// Desktop reader with LogNote's visible separator before each appended source.
+    /// Desktop reader with a visible separator before each appended source.
     /// Source data and raw exports retain the bytes from the original files.
     pub fn start_reading_files(
         &self,
@@ -241,8 +241,8 @@ impl Backend {
                     if let Some(name) = name.filter(|_| v.rows.next != 0) {
                         check()?;
                         let name = name.replace('\r', "\\r").replace('\n', "\\n");
-                        let label = format!("LogNote - APPEND LOG : {name}\n");
-                        let marker = v.add_source("LogNote append separator")?;
+                        let label = format!("Logbat - APPEND LOG : {name}\n");
+                        let marker = v.add_source("Logbat append separator")?;
                         v.sources
                             .edit(&v.pool, 0)?
                             .get_mut(&marker)

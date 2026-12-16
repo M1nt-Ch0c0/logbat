@@ -3,6 +3,8 @@ name = "logbat-follow"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
 description = "大文件驻留上限和追加跟读的接口与裁判。方案自己实现 FollowStore。"
 publish = false
 

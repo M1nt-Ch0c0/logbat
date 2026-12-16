@@ -147,7 +147,7 @@ fn(base, hay, needle, ascii_case_fold, out) -> Result<(), Error>
 - 扫描和匹配要报 `short64_ns` 和 `short4k_ns`。
 - 分配：快路径报输出 `Vec` 的字节增量；解析快路径应当为 0。索引报 `index_bytes`。
 - `dispatch` 字段写明路径。检测成本用 `detect-every-call` 单独一条，不要为了成绩把检测挪出计时后又假装那是冷启动。
-- 报告写到本 crate 的 `data/results.json`（工位目录里）。字段沿用 `write_report`。
+- 本地报告写到 `target/bench-results/<crate>/results.json`，各 crate 的 `data/results*.json` 保留为参考记录。字段沿用 `write_report`。
 - 串行执行。不要开线程池把延迟摊掉。
 
 有证据再写汇编。先看 release 汇编或 profile，指出具体热点指令序列，再加手写汇编候选，和最好的 intrinsic、成熟库放在同一张表里。不能稳定赢就不要当 `*_chosen`，但把失败实验和原因写进本 crate 的 `DECISION.md`。

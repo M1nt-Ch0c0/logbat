@@ -3,6 +3,8 @@ name = "logbat-regex"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
 description = "正则竞速的接口和裁判。方案自己实现 Rex，不要改这个 crate。"
 publish = false
 

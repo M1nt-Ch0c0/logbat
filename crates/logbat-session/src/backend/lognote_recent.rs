@@ -26,7 +26,7 @@ pub struct RecentEntry {
 pub fn lognote_recent_entries(xml: &str) -> Result<Vec<RecentEntry>> {
     if xml.len() > MAX_XML {
         return Err(Error::limit(
-            "LogNote recent XML bytes",
+            "recent files XML bytes",
             xml.len() as u64,
             MAX_XML as u64,
         ));
@@ -44,7 +44,7 @@ pub fn lognote_recent_entries(xml: &str) -> Result<Vec<RecentEntry>> {
     .map_err(|e| Error::invalid(e.to_string()))?;
     let root = doc.root_element();
     if !root.has_tag_name("properties") {
-        return Err(Error::invalid("expected LogNote Java properties"));
+        return Err(Error::invalid("expected Java properties XML"));
     }
     let mut map = BTreeMap::new();
     for item in root.children().filter(|n| n.is_element()) {
@@ -67,7 +67,7 @@ pub fn lognote_recent_entries(xml: &str) -> Result<Vec<RecentEntry>> {
         }
     }
     if map.get("RECENT_VERSION").map(String::as_str) != Some("1") {
-        return Err(Error::invalid("unknown LogNote recent-file version"));
+        return Err(Error::invalid("unknown recent-file version"));
     }
     let mut entries = Vec::new();
     let mut paths = BTreeSet::new();
@@ -189,7 +189,7 @@ impl Backend {
         let entry = lognote_recent_entries(xml)?
             .into_iter()
             .find(|e| e.path == recorded_path)
-            .ok_or_else(|| Error::invalid("selected path is absent from LogNote recent files"))?;
+            .ok_or_else(|| Error::invalid("selected path is absent from imported recent files"))?;
         self.shared().edit(revision.session, |v, _, _| {
             if revision != v.rev {
                 return Err(Error::Stale);

@@ -61,7 +61,7 @@ fn main() {
         }
         samples.push(sample);
     }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/results.json");
+    let path = logbat_types::bench_report_path(env!("CARGO_PKG_NAME"));
     write_report(&path, &machine, &samples).expect("write report");
     println!("wrote {}", path.display());
 }

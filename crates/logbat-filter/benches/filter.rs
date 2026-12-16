@@ -3,7 +3,6 @@
 //! 串行，`std::hint::black_box` 包住输入和输出。不使用线程池。
 
 use std::hint::black_box;
-use std::path::PathBuf;
 
 use logbat_types::{
     append_threadtime, sample_from_elapsed, write_report, CandidateSet, Machine, Newline, Sample,
@@ -392,7 +391,7 @@ fn main() {
     bench_regex(&mut samples);
     print_fastest(&samples);
 
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/results.json");
+    let path = logbat_types::bench_report_path(env!("CARGO_PKG_NAME"));
     write_report(&path, &Machine::current(), &samples).expect("write results.json");
     eprintln!("wrote {}", path.display());
 }

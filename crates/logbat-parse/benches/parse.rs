@@ -2,7 +2,6 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use logbat_parse::{parse_baseline, parse_chosen, parse_swar, parse_table};
@@ -111,7 +110,7 @@ fn main() {
         parse_chosen,
     );
 
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/results.json");
+    let path = logbat_types::bench_report_path(env!("CARGO_PKG_NAME"));
     write_report(&path, &Machine::current(), &samples).expect("write results");
     eprintln!("wrote {}", path.display());
 }

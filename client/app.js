@@ -161,7 +161,7 @@ const menus = {
     ['导出日志…', 'export', 'Download', 'Shift+S'],
     ['保存工作区…', 'saveView', 'Archive'],
     ['恢复工作区…', 'restoreView', 'ArchiveRestore'],
-    ['导入 LogNote 最近文件…', 'importRecent', 'History'],
+    ['从 XML 导入最近文件…', 'importRecent', 'History'],
     ['关闭当前文件', 'closeFile', 'X', 'W'],
   ],
   编辑: [
@@ -186,7 +186,7 @@ const menus = {
     ['外观设置…', 'settings', 'Settings2'],
   ],
   筛选: [
-    ['导入 LogNote 筛选式…', 'legacy', 'ListPlus'],
+    ['导入其他工具的筛选式…', 'legacy', 'ListPlus'],
     ['添加字段条件', 'addFilter', 'ListPlus'],
     ['编辑筛选条件', 'filter', 'ListFilter', 'Shift+F'],
     ['清空筛选条件', 'clearFilter', 'Eraser'],
@@ -519,6 +519,7 @@ function editRule(doc, immediate = false) {
 }
 function renderStatus() {
   syncChrome();
+  if (current && $('dlg').open && $('expInfo')) updateExportInfo(current);
   const n = $('quickStatus');
   n.hidden = !current?.dirty && !current?.error;
   n.className = current?.error ? 'error' : '';
@@ -1795,6 +1796,30 @@ function setMode(value) {
   renderPanes();
   renderStatus();
 }
+function updateExportInfo(doc) {
+  const info = $('expInfo');
+  const filtered = $('expScope').value === 'filtered';
+  const pending = filtered && doc.dirty && liveApply && !doc.error;
+  const submit = $('dlgFoot').querySelector('[data-do=submit]');
+  // Only lift the filter wait here. An active download also disables this button.
+  if (pending || submit.hasAttribute('data-wait-filter')) {
+    submit.toggleAttribute('data-wait-filter', pending);
+    submit.disabled = pending;
+  }
+  info.className = filtered && doc.dirty && !pending ? 'error' : 'hint';
+  if ($('expFmt').value === 'source') {
+    info.textContent = '保留来源的原始编码、换行符和文件末尾。';
+  } else if (pending) {
+    info.textContent = '正在更新筛选结果，请稍候。';
+  } else if (filtered && doc.dirty) {
+    const reason = doc.error ? '筛选条件无效' : '新条件尚未应用';
+    info.textContent = `${reason}。将导出上次生效的筛选结果（${doc.matched.toLocaleString()} 行）。`;
+  } else {
+    info.textContent = filtered
+      ? `将导出 ${doc.matched.toLocaleString()} 条筛选结果，按原行顺序排列。`
+      : '按原行顺序导出，每条一行。';
+  }
+}
 async function exportDialog(doc) {
   const scopes = [
     ['filtered', '筛选命中'],
@@ -1810,7 +1835,7 @@ async function exportDialog(doc) {
     loadSources;
   confirmDialog(
     '导出日志',
-    `<div class="two">${field('导出范围', `<select id="expScope">${options(scopes, 'filtered')}</select>`)}${field('行内容', `<select id="expFmt">${options(choices, prefs.raw ? 'raw' : 'msg')}</select>`)}</div><label class="field" id="sourceChoice" hidden><span>原文件</span><select id="expSource"></select></label><div id="expInfo" class="hint">按原行顺序导出，每条一行。</div>`,
+    `<div class="two">${field('导出范围', `<select id="expScope">${options(scopes, 'filtered')}</select>`)}${field('行内容', `<select id="expFmt">${options(choices, prefs.raw ? 'raw' : 'msg')}</select>`)}</div><label class="field" id="sourceChoice" hidden><span>原文件</span><select id="expSource"></select></label><div id="expInfo" role="status"></div>`,
     '导出',
     async () => {
       const format = $('expFmt').value,
@@ -1835,7 +1860,10 @@ async function exportDialog(doc) {
     },
   );
   const scope = $('expScope');
+  scope.focus();
   let textScope = scope.value;
+  updateExportInfo(doc);
+  scope.addEventListener('change', () => updateExportInfo(doc));
   $('expFmt').addEventListener('change', () => {
     const source = $('expFmt').value === 'source';
     if (!scope.disabled) textScope = scope.value;
@@ -1856,9 +1884,7 @@ async function exportDialog(doc) {
           dialogError(e.message);
         });
     }
-    $('expInfo').textContent = source
-      ? '保留来源的原始编码、换行符和文件末尾。'
-      : '按原行顺序导出，每条一行。';
+    updateExportInfo(doc);
   });
 }
 function openFind(doc) {
@@ -2381,7 +2407,7 @@ async function restoreView() {
 }
 function legacyDialog(doc) {
   confirmDialog(
-    '导入 LogNote 筛选式',
+    '导入其他工具的筛选式',
     field('旧版正文表达式', '<input type="text" class="expr" id="legacy" value="timeout|-ignore">') +
       '<p class="hint">竖线连接备选表达式。减号前缀排除，数字色号可生成着色规则。</p>',
     '替换字段条件',

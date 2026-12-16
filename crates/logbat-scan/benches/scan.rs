@@ -271,7 +271,7 @@ fn main() {
     }
 
     let path = std::env::var_os("LOGBAT_SCAN_REPORT").map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/results.json"));
+        .unwrap_or_else(|| logbat_types::bench_report_path(env!("CARGO_PKG_NAME")));
     let machine = Machine::current();
     write_report(&path, &machine, &samples).expect("write results.json");
     eprintln!("wrote {}", path.display());

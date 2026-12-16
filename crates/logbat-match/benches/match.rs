@@ -4,7 +4,6 @@
 //! `LOGBAT_QUICK=1` 时跳过 64MiB，并且不写 results.json。正式数字不要设这个变量。
 
 use std::hint::black_box;
-use std::path::PathBuf;
 
 use logbat_match::{find_baseline, find_chosen, find_memmem, find_specialized};
 use logbat_types::{
@@ -163,7 +162,7 @@ fn main() {
         eprintln!("LOGBAT_QUICK: skipped 64MiB and did not write results.json");
         return;
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/results.json");
+    let path = logbat_types::bench_report_path(env!("CARGO_PKG_NAME"));
     write_report(&path, &Machine::current(), &samples).unwrap();
     eprintln!("wrote {}", path.display());
 }
