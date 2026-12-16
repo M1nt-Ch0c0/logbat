@@ -1,4 +1,4 @@
-//! 格式竞速。规则见仓库根目录 `FORMAT.md`。
+//! 格式竞速。接口约定见 `docs/kernel.md` 第 9 节。
 
 use std::time::Instant;
 

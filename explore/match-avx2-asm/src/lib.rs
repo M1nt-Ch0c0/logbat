@@ -1,4 +1,4 @@
-//! AVX2 首字节过滤的字面匹配。语义同 `CONTRACT.md` 第 6 节和 `match_cases()`。
+//! AVX2 首字节过滤的字面匹配。语义同 `docs/kernel.md` 第 6 节和 `match_cases()`。
 //!
 //! ASCII case fold 只把 `A-Z` 的 `0x20` 位置位。`>= 0x80` 的字节原样比较。
 //! 这不是 Unicode casefold。
@@ -74,7 +74,7 @@ pub use find_baseline as find_avx2_asm;
 pub use find_baseline as find_avx2_intrin;
 pub use memmem_find::find_memmem;
 
-/// 选择结果见 `DECISION.md`。
+/// 选择结果见 `docs/archive/README.md`。
 /// 手写汇编没有稳定超过 intrinsic 与 memmem 中的较好者，所以这里走 intrinsic。
 #[inline(never)]
 pub fn find_chosen(

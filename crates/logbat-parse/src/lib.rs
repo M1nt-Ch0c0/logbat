@@ -1,4 +1,4 @@
-//! threadtime 字段解析。文法见仓库根目录 `CONTRACT.md` 第 5 节。
+//! threadtime 字段解析。文法见 `docs/kernel.md` 第 5 节。
 //!
 //! 三个候选的控制流故意不同：
 //! - [`parse_baseline`] 按字段做定宽标量读取；
@@ -19,7 +19,7 @@ pub use baseline::parse_baseline;
 pub use swar::parse_swar;
 pub use table::parse_table;
 
-/// 最终采用的实现。依据见本 crate 的 `DECISION.md`。
+/// 最终采用的实现。依据见 `docs/archive/README.md`。
 #[inline]
 pub fn parse_chosen(base: ByteOffset, line: &[u8]) -> ParsedLine {
     parse_swar(base, line)

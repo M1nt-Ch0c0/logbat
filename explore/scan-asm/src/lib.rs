@@ -1,6 +1,6 @@
 //! 换行扫描的竞争探索：标量、memchr、AVX2 intrinsic、手写 AVX2 汇编。
 //!
-//! 语义与 `CONTRACT.md` 第 4 节、`logbat_types::scan_cases()` 一致。
+//! 语义与 `docs/kernel.md` 第 4 节、`logbat_types::scan_cases()` 一致。
 //! 本包不是 workspace member，也不作为默认扫描路径。
 //!
 //! 手写汇编热循环（`scan_avx2_asm`）只使用 caller-saved 寄存器

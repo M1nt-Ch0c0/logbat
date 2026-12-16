@@ -216,8 +216,8 @@ fn bench_one(
         "memchr" => "memchr::memmem，重叠从 at+1 继续",
         "memchr-fold" => "memchr/memchr2 找首字节再逐字节 fold，不分配整块 hay",
         "memchr-alloc-fold" => "分配折叠后的 hay 与 needle 再 memmem；alloc_bytes 是这两块",
-        "chosen-sensitive" => "chosen 敏感路径，见 DECISION.md",
-        "chosen-fold" => "chosen fold 路径，见 DECISION.md",
+        "chosen-sensitive" => "chosen 敏感路径，见 docs/archive/README.md",
+        "chosen-fold" => "chosen fold 路径，见 docs/archive/README.md",
         _ => "标量窗口",
     };
     let mut name = format!("{cand}:{}", spec.name);

@@ -1,6 +1,6 @@
 ![Logbat 双栏日志查看器。上图从 40 万行日志中定位一笔超时后重试成功的支付。下图左栏停在断线处，右栏继续显示重连日志。](docs/media/logbat.png)
 
-[30 秒演示](docs/media/logbat.mp4) · [40 万行日志性能实测](review/preview6/ui/README.md)
+[30 秒演示](docs/media/logbat.mp4) · [40 万行日志性能实测](docs/performance.md)
 
 ## 安装
 
@@ -29,4 +29,4 @@ python client/build_bundle.py
 
 [报告问题](https://github.com/M1nt-Ch0c0/logbat/issues/new)时，请注明系统、Logbat 版本和复现步骤。附上日志前请先脱敏。
 
-代码改动请向 [`dev` 分支](https://github.com/M1nt-Ch0c0/logbat/tree/dev) 提交 Pull Request，并说明如何验证。运行 Rust 测试可用 `cargo test --workspace --locked`。
+代码改动请向 [`dev` 分支](https://github.com/M1nt-Ch0c0/logbat/tree/dev) 提交 Pull Request，并说明如何验证。开发资料见[后端接口](docs/backend.md)和[测试说明](docs/testing.md)。

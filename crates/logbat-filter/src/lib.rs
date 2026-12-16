@@ -1,6 +1,6 @@
 //! 过滤候选集合的三种表示：顺序标记、升序行号、位图。
 //!
-//! 一行是否保留的语义以 `logbat_types::line_kept` 为准，见仓库根目录 `CONTRACT.md` 第 7 节。
+//! 一行是否保留的语义以 `logbat_types::line_kept` 为准，见 `docs/kernel.md` 第 7 节。
 //! [`regex_line_hits`] 只用 Rust `regex` crate，不是 `java.util.regex`。
 
 #![deny(unsafe_code)]

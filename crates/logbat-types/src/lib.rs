@@ -1,5 +1,5 @@
 //! logbat 共享契约。只有本 crate 定义字节、偏移、错误和基准记录。
-//! 语义说明见仓库根目录 `CONTRACT.md`。性能实现不放在这里。
+//! 语义说明见 `docs/kernel.md`。性能实现不放在这里。
 
 mod bench;
 mod error;

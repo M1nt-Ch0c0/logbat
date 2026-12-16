@@ -1,4 +1,4 @@
-//! 字面量子串匹配。语义见仓库根目录 `CONTRACT.md` 第 6 节。
+//! 字面量子串匹配。语义见 `docs/kernel.md` 第 6 节。
 //!
 //! `ascii_case_fold` 只折叠 ASCII `A-Z`/`a-z`。`>= 0x80` 的字节按原值比较。
 //! 这不是 Unicode casefold，也不做单词边界。
@@ -19,7 +19,7 @@ pub use literal::LiteralMatcher;
 pub use memmem_find::find_memmem;
 pub use specialized::find_specialized;
 
-/// 选中的实现。分派见 `DECISION.md`。
+/// 选中的实现。分派见 `docs/archive/README.md`。
 ///
 /// 单词和多词用同一条对外规则：ASCII 折叠并且 needle 里真有字母时走
 /// `find_specialized`，否则走 `find_memmem`。空格只改 specialized 内部锚点。

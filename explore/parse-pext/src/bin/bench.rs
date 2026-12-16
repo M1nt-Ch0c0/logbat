@@ -207,7 +207,7 @@ fn main() {
         Row {
             candidate: "chosen",
             dispatch: "swar",
-            notes_kind: "alias of the candidate named in DECISION.md",
+            notes_kind: "alias of the candidate named in docs/archive/README.md",
             elapsed: Vec::with_capacity(rounds),
             iters,
         },

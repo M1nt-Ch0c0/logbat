@@ -1,9 +1,9 @@
-//! 字面量子串匹配的探索实现。语义见仓库根 `CONTRACT.md` 第 6 节。
+//! 字面量子串匹配的探索实现。语义见 `docs/kernel.md` 第 6 节。
 //!
 //! 敏感路径对照 `memchr::memmem` 与 SSE4.2 `pcmpestri`（Equal Ordered，imm8 = `0x0C`）。
 //! 不用 `pcmpistri`（它把 NUL 当结尾），不用 AVX-512。
 //! ASCII fold 只折 `A-Z`/`a-z`，不是 Unicode；fold 不走 `pcmpestri`。
-//! 结论见本目录 `DECISION.md`。
+//! 结论见 `docs/archive/README.md`。
 
 #[cfg(target_arch = "x86_64")]
 mod sse;
@@ -33,7 +33,7 @@ pub struct PcmpestriTiming {
 pub const PCMPESTRI_EQUAL_ORDERED_IMM8: i32 = 0x0C;
 
 /// 敏感路径是否改用 `pcmpestri`。只有它在短词、长词、短语上稳定赢过 memmem 才为真。
-/// 测量见 `DECISION.md`。默认否。
+/// 测量见 `docs/archive/README.md`。默认否。
 const CHOSEN_SENSITIVE_IS_PCMP: bool = false;
 
 /// fold 是否改用分配折叠缓冲的实现。只有它比 memchr 加速的 fold 更快才为真。

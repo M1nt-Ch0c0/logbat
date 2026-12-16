@@ -1,4 +1,4 @@
-//! 换行扫描。语义见仓库根目录 `CONTRACT.md` 第 4 节。
+//! 换行扫描。语义见 `docs/kernel.md` 第 4 节。
 //!
 //! 只在 LF 处断行。LF 前一个字节是 CR（含上一块末尾，见 `prev_was_cr`）时终结符长度为 2，
 //! CR 不算进 `content`。块尾没有 LF 不发出半行。块尾的 CR 先不决定，`prev_was_cr = true`。

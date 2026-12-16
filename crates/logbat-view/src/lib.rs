@@ -1,4 +1,4 @@
-//! 过滤竞速。规则见仓库根目录 `VIEW.md`。
+//! 过滤竞速。接口约定见 `docs/kernel.md` 第 9 节。
 
 use std::collections::HashMap;
 use std::fs;

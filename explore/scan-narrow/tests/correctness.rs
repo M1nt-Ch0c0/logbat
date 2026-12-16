@@ -1,4 +1,4 @@
-//! `scan_narrow` 必须和 `CONTRACT.md` 第 4 节、`scan_scalar` 逐行一致。
+//! `scan_narrow` 必须和 `docs/kernel.md` 第 4 节、`scan_scalar` 逐行一致。
 //! 期望来自 `scan_cases` 和 `scan_scalar`，不从 `scan_narrow` 自己生成。
 
 use logbat_scan::scan_scalar;

@@ -2,7 +2,7 @@
 //! `std::thread` 自己切行、解析级别、过滤，再用前缀和把片内行号变回全局行号。
 //!
 //! 不把行拷成 `String`。字面量是整行内容上的子串，ASCII 折叠只动 `A-Z`/`a-z`。
-//! 追加只重扫未完成的最后一行加上新字节，见 `DECISION.md`。
+//! 追加只重扫未完成的最后一行加上新字节，见 `docs/archive/README.md`。
 
 use std::env;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};

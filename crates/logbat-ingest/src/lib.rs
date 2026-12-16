@@ -1,4 +1,4 @@
-//! 读入竞速。规则见仓库根目录 `INGEST.md`。
+//! 读入竞速。接口约定见 `docs/kernel.md` 第 9 节。
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};

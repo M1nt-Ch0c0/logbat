@@ -92,7 +92,7 @@
 </tbody></table>
 <p class="trace gap">¹ 比较稳态首、末各 10 分钟。测试记录机器、系统、刷新率、缩放、运行时、文件哈希与缓存状态。两平台各报样本数、P50、P95 和最长停顿。</p>
 <div class="band gap"><b>已有模型对照　</b>同一份 40 万行预热输入，LogNote 1.2／logbat 的完整打开中位数分别为 1,401.53／107.35 ms，筛选为 121.00／131.55 ms，随机页 P95 为 12.11／204.49 µs。两端筛出 274,988 行。这组数据没有包含桌面呈现。</div>
-<footer class="foot"><span>依据 acceptance/desktop.md · review/lognote-session/README.md</span><span>06 / 07</span></footer></section>
+<footer class="foot"><span>依据 docs/testing.md#桌面与性能 · docs/archive/README.md</span><span>06 / 07</span></footer></section>
 <section class="sheet" id="validation">
 <header class="mast"><span class="brand"><i class="mark"></i><b class="word">logbat</b> 桌面体验设计</span><span class="date">交付与验证顺序</span></header>
 <div class="title"><div class="kicker">Validation &amp; release scope</div><h2>先验证三件用户能亲手做完的事</h2><p>本稿依据仓库验收场景、公开 API 和 LogNote 1.2 的同输入对照形成。用户访谈、可用性测试和双平台窗口实测仍待进行。</p></div>
@@ -103,8 +103,8 @@
 <div class="grid2 gap"><div class="rule"><h3>原型与后端怎样排先后</h3><p class="compact"><b>先做阅读闭环。</b>并行验证虚拟列表与书签合并、全文查找、正文导出。用真实文件走通打开、筛选、定位、导出，再扩大采集入口。</p><p class="compact"><b>采集与迁移随后接入。</b>先保证目标包、末卷和重试的语义，再检查旧 XML、每文件设置和归档恢复。导入前预览可迁移项。无法确定原行的书签列入未恢复明细。</p></div>
 <div class="rule"><h3>119 个场景怎样使用</h3><p class="compact">5 条端到端旅程，41 项查看、26 项采集、24 项桌面与性能、23 项会话与完整性。仓库的 Linux 可执行性盘点为完整可测 48、部分可测 52、当前无法验 19。这三个数描述测试条件。</p><p class="compact">首轮建议邀请 6 人，macOS、Windows 各 3 人，覆盖日常排查者和设备测试者。每项记录独立完成率、误操作、耗时与恢复路径。样本用于发现障碍，两平台的时延另走仪器测量。</p></div></div>
 <div class="band gap"><b>评审建议　</b>优先确认并排布局、显式定位和跟尾恢复是否符合使用习惯。若出现复制到错误原行、交付文件漏行或误报保存成功，先修复该路径，再扩展外观与工具面板。</div>
-<div class="sources gap printomit" aria-label="资料来源"><b>依据</b><a href="../acceptance/README.md">119 项场景</a><a href="../acceptance/feasibility.md">环境可执行性</a><a href="../review/lognote-parity.md">LogNote 行为对照</a><a href="../review/lognote-session/README.md">模型基准</a><a href="../BACKEND-V1.md">后端契约</a><a href="https://github.com/cdcsgit/lognote/releases/tag/1.2">上游 1.2 发布</a></div>
-<div class="print-sources trace gap"><b>仓库依据　</b>acceptance/README.md · acceptance/feasibility.md · review/lognote-parity.md · review/lognote-session/README.md · BACKEND-V1.md</div><footer class="foot"><span>关联 E2E-01 至 E2E-05 · 完整范围见仓库 acceptance/</span><span>07 / 07</span></footer></section>
+<div class="sources gap printomit" aria-label="资料来源"><b>依据</b><a href="../docs/testing.md">119 项场景</a><a href="../review/lognote-parity-results.json">LogNote 行为对照</a><a href="../docs/archive/README.md">模型基准</a><a href="../docs/backend.md">后端契约</a><a href="https://github.com/cdcsgit/lognote/releases/tag/1.2">上游 1.2 发布</a></div>
+<div class="print-sources trace gap"><b>仓库依据　</b>docs/testing.md · review/lognote-parity-results.json · docs/archive/README.md · docs/backend.md</div><footer class="foot"><span>关联 E2E-01 至 E2E-05 · 完整范围见仓库 acceptance/</span><span>07 / 07</span></footer></section>
 <script>
 const resultRows = [...document.querySelectorAll('.result')];
 const fullRows = [...document.querySelectorAll('.fullrow')];

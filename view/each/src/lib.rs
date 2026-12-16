@@ -1,5 +1,5 @@
 //! 逐行对照。每一行单独看显示、隐藏、列、包名和级别。
-//! 规则见仓库根目录 `VIEW.md`。计时路径不调用 `keeps`。
+//! 接口约定见 `docs/kernel.md` 第 9 节。计时路径不调用 `keeps`。
 
 use std::collections::HashMap;
 use std::path::Path;

@@ -8,7 +8,7 @@
 //! - [`BitmapCandidates::next_tzcnt_asm`]：`tzcnt rcx, rcx`（只写 caller-saved 的 rcx）
 //!
 //! [`BitmapCandidates::next_popcnt_count`] 是交集的基数，不是查找。
-//! 选择哪条查找当 [`BitmapCandidates::next_chosen`] 见 `DECISION.md`。
+//! 选择哪条查找当 [`BitmapCandidates::next_chosen`] 见 `docs/archive/README.md`。
 //! 不使用 AVX-512。
 
 use logbat_types::{CandidateSet, Error};
@@ -204,7 +204,7 @@ impl BitmapCandidates {
         self.next_with(pos, |w| tzcnt_u64(w) as u32)
     }
 
-    /// 见 `DECISION.md`。默认是 `trailing_zeros`：编译器已经会发 tzcnt 时不改走手写 asm。
+    /// 见 `docs/archive/README.md`。默认是 `trailing_zeros`：编译器已经会发 tzcnt 时不改走手写 asm。
     #[inline]
     pub fn next_chosen(&self, pos: u32) -> Option<u32> {
         self.next_trailing_zeros(pos)
